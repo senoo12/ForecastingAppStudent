@@ -1,9 +1,18 @@
 fastapi
 uvicorn[standard]
 pydantic-settings
+pydantic[email]
 numpy>=2        # file prep_*.pkl merujuk numpy._core (hanya ada di numpy 2.x)
 pandas
 scikit-learn    # idealnya sama dengan versi di Kaggle (lihat catatan di README)
 torch
 pytest
 httpx
+
+# Database (Neon Postgres) & auth
+sqlalchemy[asyncio]>=2.0
+asyncpg
+alembic
+bcrypt
+pyjwt
+python-multipart

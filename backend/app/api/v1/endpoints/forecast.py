@@ -4,10 +4,10 @@ from app.api.deps import get_registry
 from app.schemas.forecast import ForecastRequest, ForecastResponse
 from app.services.registry import ModelRegistry
 
-router = APIRouter(tags=["Forecast"])
+router = APIRouter(tags=["Model (uji manual)"])
 
 
-@router.post("/forecast/{model_id}", response_model=ForecastResponse)
+@router.post("/ml/forecast/{model_id}", response_model=ForecastResponse)
 def forecast(model_id: str, payload: ForecastRequest, reg: ModelRegistry = Depends(get_registry)):
     """Forecast NUM dan LIT tahun berikutnya. Wajib: num_lag1 dan lit_lag1."""
     if model_id not in reg.models:
