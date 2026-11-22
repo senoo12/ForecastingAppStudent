@@ -3,6 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_role
+from app.core.cache import ttl_cache
 from app.core.errors import not_found
 from app.models.forecast import ForecastResult, ForecastRun
 from app.models.school import Province, School
@@ -48,6 +49,7 @@ def _target_value(result: ForecastResult, target: str) -> tuple[float, float, st
 
 
 @router.get("/analytics/overview", response_model=Overview)
+@ttl_cache(seconds=60, key_params=("target", "year"))
 async def overview(
     target: str = Query(pattern="^(lit|num)$"),
     year: int | None = Query(default=None),
@@ -72,6 +74,7 @@ async def overview(
 
 
 @router.get("/analytics/distribution", response_model=Distribution)
+@ttl_cache(seconds=60, key_params=("target", "year", "province_id"))
 async def distribution(
     target: str = Query(pattern="^(lit|num)$"),
     year: int | None = Query(default=None),
@@ -111,6 +114,7 @@ def _province_score(results: list[ForecastResult], schools: list[School], target
 
 
 @router.get("/analytics/provinces", response_model=list[ProvinceScore])
+@ttl_cache(seconds=60, key_params=("target", "year", "limit"))
 async def provinces_score(
     target: str = Query(pattern="^(lit|num)$"),
     year: int | None = Query(default=None),
@@ -138,6 +142,7 @@ async def provinces_score(
 
 
 @router.get("/analytics/provinces/{province_id}", response_model=ProvinceScore)
+@ttl_cache(seconds=60, key_params=("province_id", "target", "year"))
 async def province_score_detail(
     province_id: int,
     target: str = Query(pattern="^(lit|num)$"),

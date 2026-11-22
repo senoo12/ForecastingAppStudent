@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
+from app.core.cache import ttl_cache
 from app.models.domain_columns import (CATEGORY_OPTIONS, DOMAIN_A_COLUMNS, DOMAIN_B_COLUMNS,
                                         DOMAIN_C_COLUMNS, DOMAIN_D_COLUMNS,
                                         DOMAIN_D_OPTIONAL_EXTRA_AN, DOMAIN_LAIN_COLUMNS,
@@ -21,6 +22,7 @@ GEOJSON_PATH = Path(__file__).resolve().parents[4] / "app" / "static" / "provinc
 
 
 @router.get("/meta/data-format", response_model=DataFormat)
+@ttl_cache(seconds=3600)
 async def data_format(_: User = Depends(get_current_user)):
     required_columns = [
         RequiredColumnInfo(column="kd_siswa", meaning="Kode unik siswa",
@@ -51,12 +53,14 @@ async def data_format(_: User = Depends(get_current_user)):
 
 
 @router.get("/meta/provinces", response_model=list[ProvinceOut])
+@ttl_cache(seconds=600)
 async def provinces(_: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(Province).order_by(Province.name))).scalars().all()
     return rows
 
 
 @router.get("/meta/provinces/geojson")
+@ttl_cache(seconds=3600)
 async def provinces_geojson(_: User = Depends(get_current_user)):
     if GEOJSON_PATH.exists():
         data = json.loads(GEOJSON_PATH.read_text())

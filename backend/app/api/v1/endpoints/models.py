@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_registry
+from app.core.cache import ttl_cache
 from app.core.errors import not_found
 from app.models.forecast_model import ForecastModelMeta
 from app.models.user import User
@@ -14,6 +15,7 @@ router = APIRouter(tags=["Model"])
 
 
 @router.get("/models", response_model=list[ForecastModelOut])
+@ttl_cache(seconds=300)
 async def list_models(_: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Daftar model forecast + nilai evaluasi (dropdown Model dan tabel di Tentang Model)."""
     rows = (await db.execute(select(ForecastModelMeta).order_by(ForecastModelMeta.id))).scalars().all()

@@ -12,6 +12,14 @@ const PATHS = {
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   school: <path d="M3 10l9-6 9 6M5 10v9h14v-9M9 19v-5h6v5" />,
   out: <path d="M9 4H5a1 1 0 00-1 1v14a1 1 0 001 1h4M16 8l4 4-4 4M20 12H9" />,
+  home: <path d="M4 10l8-6 8 6v9a1 1 0 01-1 1h-4v-6H9v6H5a1 1 0 01-1-1z" />,
+  search: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></>,
+  bars: <path d="M5 20V10M11 20V4M17 20v-7" />,
+  map: <><path d="M9 4L4 6v14l5-2 6 2 5-2V4l-5 2-6-2z" /><path d="M9 4v14M15 6v14" /></>,
+  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  db: <><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v12a8 3 0 0016 0V6" /><path d="M4 12a8 3 0 0016 0" /></>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></>,
+  'eye-off': <><path d="M3 3l18 18" /><path d="M10.6 10.6a3 3 0 004.2 4.2M6.6 6.7C4 8.3 2 12 2 12s3.5 7 10 7c1.7 0 3.2-.4 4.5-1.1M9.9 5.1C10.6 5 11.3 5 12 5c6.5 0 10 7 10 7a15 15 0 01-2.2 3.1" /></>,
 };
 
 export default function Icon({ name, size, className = '', style }) {
