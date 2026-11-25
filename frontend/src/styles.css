@@ -219,10 +219,11 @@ td .btn{white-space:nowrap}
 .app.dark .pill.or{background:rgba(242,153,74,.18);color:#f7ac5f}
 .app.dark .pill.hi{background:rgba(229,83,75,.18);color:#f08077}
 .app.dark .pill.bad{background:rgba(229,83,75,.14);color:#f08077;border-color:rgba(229,83,75,.35)}
-/* banner CTA (lihat Beranda) dan tombol terbalik (putih di atas gelap) */
-.app.dark .banner{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:32px}
-.app.dark .btn.invert{background:#fff;color:#0f1b31;border-color:#fff}
-.app.dark .btn.invert:hover{background:#dbe3f0}
+/* banner CTA (lihat Beranda), latar navy terang di kedua tema; tombol terbalik (putih di atas gelap) */
+.banner{background:var(--navy);color:#fff;border-radius:var(--radius);padding:32px}
+.banner .lead{color:#b9c4d9}
+.btn.invert{background:#fff;color:#0f1b31;border-color:#fff}
+.btn.invert:hover{background:#dbe3f0}
 .app.dark .alert.warn{background:rgba(229,83,75,.1);border-color:rgba(229,83,75,.35)}
 .app.dark .alert.warn .t{color:#f08077}
 .app.dark .alert.warn .b{color:#dbe3f0}

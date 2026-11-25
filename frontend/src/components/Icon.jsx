@@ -20,6 +20,8 @@ const PATHS = {
   db: <><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v12a8 3 0 0016 0V6" /><path d="M4 12a8 3 0 0016 0" /></>,
   eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></>,
   'eye-off': <><path d="M3 3l18 18" /><path d="M10.6 10.6a3 3 0 004.2 4.2M6.6 6.7C4 8.3 2 12 2 12s3.5 7 10 7c1.7 0 3.2-.4 4.5-1.1M9.9 5.1C10.6 5 11.3 5 12 5c6.5 0 10 7 10 7a15 15 0 01-2.2 3.1" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></>,
+  moon: <path d="M20 14.5A8.5 8.5 0 119.5 4a7 7 0 1010.5 10.5z" />,
 };
 
 export default function Icon({ name, size, className = '', style }) {

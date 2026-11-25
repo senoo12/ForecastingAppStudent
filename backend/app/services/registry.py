@@ -126,14 +126,14 @@ class ModelRegistry:
                 row[c] = fv
         for c in cat_cols:
             v = features.get(c)
-            if v is None or v == "":
-                row[c] = None                      # -> indeks UNK (0). PERINGATAN: UNK tidak pernah muncul
-                n_missing_cat += 1                 #    saat training, jadi hasilnya kurang bisa diandalkan.
+            if v is None or v == "" or str(v) not in m.prep.vocab[c]:
+                # -> indeks UNK (0), baik karena kosong maupun nilainya tidak dikenal vocab
+                # training (mis. kode wilayah yang tidak pernah muncul saat training model ini).
+                # PERINGATAN: UNK tidak pernah dilatih, jadi hasilnya kurang bisa diandalkan.
+                row[c] = None
+                n_missing_cat += 1
             else:
-                v = str(v)
-                if v not in m.prep.vocab[c]:
-                    raise ValueError(f"Nilai '{v}' tidak dikenal untuk '{c}'.")
-                row[c] = v
+                row[c] = str(v)
 
         df = pd.DataFrame([row], columns=list(num_cols) + list(cat_cols))
         xn, xc = m.prep.transform(df)

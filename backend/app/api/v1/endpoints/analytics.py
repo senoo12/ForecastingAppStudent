@@ -4,21 +4,104 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_role
 from app.core.cache import ttl_cache
-from app.core.errors import not_found
+from app.core.config import settings
+from app.core.errors import ApiError, not_found
 from app.models.forecast import ForecastResult, ForecastRun
+from app.models.forecast_model import ForecastModelMeta
 from app.models.school import Province, School
+from app.models.student import StudentRecord
 from app.models.user import User
 from app.schemas.analytics import Distribution, Overview, ProvinceScore
+from app.services import forecast_engine
+from app.services.registry import registry
 from app.services.scoring import category_for
 
 router = APIRouter(tags=["Analisis wilayah"])
 
 
+async def _ensure_forecasts(db: AsyncSession, province_id: int | None = None) -> None:
+    """Sekolah yang belum pernah di-forecast, atau datanya sudah berubah sejak forecast
+    terakhir (data_version beda dari yang tercatat di run), otomatis di-forecast di sini
+    memakai model default aplikasi (E_sel, lihat Settings.default_model_id). Jadi
+    /analytics/* (termasuk peta wilayah) selalu punya data tanpa perlu menjalankan forecast
+    manual dulu lewat /forecasts."""
+    stmt = select(School)
+    if province_id is not None:
+        stmt = stmt.where(School.province_id == province_id)
+    schools = (await db.execute(stmt)).scalars().all()
+    if not schools:
+        return
+    school_ids = [s.id for s in schools]
+
+    rows = (await db.execute(
+        select(ForecastResult.school_id, ForecastRun.data_versions, ForecastRun.created_at)
+        .join(ForecastRun, ForecastResult.run_id == ForecastRun.id)
+        .where(ForecastResult.school_id.in_(school_ids))
+    )).all()
+    latest_created: dict = {}
+    version_at_run: dict = {}
+    for school_id, data_versions, created_at in rows:
+        if school_id not in latest_created or created_at > latest_created[school_id]:
+            latest_created[school_id] = created_at
+            version_at_run[school_id] = (data_versions or {}).get(str(school_id))
+
+    to_forecast = [s for s in schools if version_at_run.get(s.id) != s.data_version]
+    if not to_forecast:
+        return
+
+    model_meta = (await db.execute(
+        select(ForecastModelMeta).where(ForecastModelMeta.key == settings.default_model_id)
+    )).scalar_one_or_none()
+    if model_meta is None or model_meta.key not in registry.models:
+        return  # model default belum siap di server; biarkan kosong sampai siap
+
+    records_rows = (await db.execute(
+        select(StudentRecord).where(StudentRecord.school_id.in_([s.id for s in to_forecast]))
+    )).scalars().all()
+    records_by_school: dict = {}
+    for r in records_rows:
+        records_by_school.setdefault(r.school_id, []).append(r)
+
+    results = []
+    for school in to_forecast:
+        records = records_by_school.get(school.id, [])
+        if not records:
+            continue
+        try:
+            result, warnings = forecast_engine.build_result_for_school(records, model_meta, school)
+        except ApiError:
+            continue
+        results.append((result, school, warnings))
+    if not results:
+        return
+
+    run = forecast_engine.make_run(
+        scope="schools", model_meta=model_meta, owner_school_id=None, created_by=None,
+        target_year=max(result.target_year for result, _, _ in results),
+        source_rows=sum(len(records_by_school.get(school.id, [])) for _, school, _ in results),
+        warnings=sorted({w for _, _, warnings in results for w in warnings}),
+        data_versions={str(school.id): school.data_version for _, school, _ in results},
+    )
+    db.add(run)
+    for result, _, _ in results:
+        result.run_id = run.id
+        db.add(result)
+    await db.commit()
+
+
 async def _latest_results(db: AsyncSession, year: int | None, province_id: int | None):
     """Satu ForecastResult (yang terbaru) per sekolah, untuk tahun prediksi tertentu."""
     if year is None:
+        # Tahun prediksi yang dipakai paling banyak sekolah (bukan MAX): sekolah yang baru
+        # dites manual bisa punya target_year lebih baru dari hasil seed massal, dan kalau
+        # dipilih pakai MAX maka hampir semua sekolah lain (tahun yang berbeda) tersingkir
+        # dari /analytics/* (termasuk peta wilayah) walau datanya ada.
         year = (await db.execute(
-            select(func.max(ForecastResult.target_year)).where(ForecastResult.school_id.isnot(None))
+            select(ForecastResult.target_year)
+            .where(ForecastResult.school_id.isnot(None))
+            .group_by(ForecastResult.target_year)
+            .order_by(func.count().desc())
+            .limit(1)
         )).scalar_one_or_none()
     if year is None:
         return [], []
@@ -57,6 +140,7 @@ async def overview(
     db: AsyncSession = Depends(get_db),
 ):
     total_schools = (await db.execute(select(func.count()).select_from(School))).scalar_one()
+    await _ensure_forecasts(db)
     results, _ = await _latest_results(db, year, province_id=None)
     if not results:
         return Overview(year=year, total_schools=total_schools, stable_or_up_percent=0,
@@ -82,6 +166,7 @@ async def distribution(
     _: User = Depends(require_role("kemendikbud")),
     db: AsyncSession = Depends(get_db),
 ):
+    await _ensure_forecasts(db, province_id)
     results, _ = await _latest_results(db, year, province_id)
     resolved_year = year or (results[0].target_year if results else None)
     counts: dict[str, int] = {}
@@ -122,6 +207,7 @@ async def provinces_score(
     _: User = Depends(require_role("kemendikbud")),
     db: AsyncSession = Depends(get_db),
 ):
+    await _ensure_forecasts(db)
     results, schools = await _latest_results(db, year, province_id=None)
     resolved_year = year or (results[0].target_year if results else None)
     provinces = (await db.execute(select(Province))).scalars().all()
@@ -153,6 +239,7 @@ async def province_score_detail(
     province = await db.get(Province, province_id)
     if province is None:
         raise not_found()
+    await _ensure_forecasts(db, province_id)
     results, schools = await _latest_results(db, year, province_id=province_id)
     resolved_year = year or (results[0].target_year if results else None)
     return _province_score(results, schools, target, resolved_year, province)

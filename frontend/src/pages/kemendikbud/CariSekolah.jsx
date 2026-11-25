@@ -38,7 +38,7 @@ export default function CariSekolah() {
   }, [qd, provinceId, jenjang]);
 
   return (
-    <AppShell nav="k-cari" dark>
+    <AppShell nav="k-cari">
       <h1>Cari Sekolah</h1>
       <p className="lead">Cari berdasarkan nama atau NPSN, lalu lihat prediksi Rapor Pendidikan sekolah.</p>
 
@@ -51,7 +51,7 @@ export default function CariSekolah() {
           </select>
           <select value={jenjang} onChange={e => setJenjang(e.target.value)} style={{ maxWidth: 160 }}>
             <option value="">Semua jenjang</option>
-            {['SD', 'SMP', 'SMA', 'SMK', 'MA'].map(j => <option key={j}>{j}</option>)}
+            {['ma', 'paket c', 'pps ulya', 'sma', 'smag.k', 'smak', 'smk', 'smtk', 'smagk'].map(j => <option key={j}>{j}</option>)}
           </select>
         </div>
 

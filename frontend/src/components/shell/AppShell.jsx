@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Icon from '../Icon.jsx';
 import { useAuth, clearSession } from '../../lib/auth.js';
+import { useTheme, toggleTheme } from '../../lib/theme.js';
 import { authApi } from '../../services/api.js';
 
 const NAV = {
@@ -26,9 +27,12 @@ const NAV = {
 const ROLE_LABEL = { sekolah: 'Sekolah', kemendikbud: 'Kemendikbud' };
 
 /* Kerangka halaman setelah login: sidebar navy datar, header "Halo, {nama}" + badge peran + avatar.
-   Tanpa breadcrumb (lihat educast-frontend-pages.md §0). nav = kunci menu aktif. */
-export default function AppShell({ nav, dark = false, children }) {
+   Tanpa breadcrumb (lihat educast-frontend-pages.md §0). nav = kunci menu aktif.
+   Tema terang/gelap bisa dipilih pengguna lewat tombol di header (lib/theme.js), berlaku
+   untuk kedua role karena AppShell dipakai di semua halaman setelah login. */
+export default function AppShell({ nav, children }) {
   const { user } = useAuth();
+  const theme = useTheme();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
@@ -53,7 +57,7 @@ export default function AppShell({ nav, dark = false, children }) {
   };
 
   return (
-    <div className={`app${menuOpen ? ' nav-open' : ''}${dark ? ' dark' : ''}`}>
+    <div className={`app${menuOpen ? ' nav-open' : ''}${theme === 'dark' ? ' dark' : ''}`}>
       <aside className="side" id="side">
         <Link className="brand" to={user.role === 'kemendikbud' ? '/k-beranda' : '/s-beranda'}>
           <img className="logo" src="/logo.png" alt="" width="36" height="36" />EduCast
@@ -76,6 +80,9 @@ export default function AppShell({ nav, dark = false, children }) {
           </div>
           <div className="top-actions" ref={actionsRef}>
             <span className="badge a">{ROLE_LABEL[user.role]}</span>
+            <button className="iconbtn" type="button" aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'} onClick={toggleTheme}>
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
             <button className="avatar" type="button" aria-label="Akun" aria-expanded={avatarOpen} onClick={e => { e.stopPropagation(); setAvatarOpen(o => !o); }}>
               {(user.name || 'A')[0].toUpperCase()}
             </button>

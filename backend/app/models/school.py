@@ -20,7 +20,7 @@ class School(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     npsn: Mapped[str] = mapped_column(String(8), unique=True, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    jenjang: Mapped[str | None] = mapped_column(String(10), nullable=True)  # SD/SMP/SMA/SMK/MA
+    jenjang: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ma/paket c/pps ulya/sma/smag.k/smak/smk/smtk/smagk
     status: Mapped[str | None] = mapped_column(String(10), nullable=True)  # negeri/swasta
     province_id: Mapped[int | None] = mapped_column(ForeignKey("provinces.id"), nullable=True)
     region: Mapped[str | None] = mapped_column(String(255), nullable=True)

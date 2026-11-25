@@ -16,7 +16,7 @@ export default function BerandaKemendikbud() {
   }, [target]);
 
   return (
-    <AppShell nav="k-beranda" dark>
+    <AppShell nav="k-beranda">
       <h1>Beranda</h1>
       <p className="lead">Pantau, prediksi, dan rencanakan peningkatan mutu pendidikan dengan data dan AI.</p>
 

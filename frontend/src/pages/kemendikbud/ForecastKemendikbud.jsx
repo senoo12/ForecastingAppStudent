@@ -121,11 +121,18 @@ export default function ForecastKemendikbud() {
       <div className="card stack">
         <h3 className="card-t">Tren Literasi dan Numerasi per tahun – {scope === 'national' ? 'Satu Indonesia' : 'Sekolah terpilih'}</h3>
         {!preview || preview.scope !== scope ? <p className="muted">Pilih cakupan dan sekolah untuk melihat grafik.</p> : scope === 'national' ? (
-          <TrendChart points={preview.series[0].years} />
+          <TrendChart points={preview.series[0].years} predicted={run && !stale ? { year: run.results[0].target_year, lit: run.results[0].lit.predicted, num: run.results[0].num.predicted } : undefined} />
         ) : (
           <div className="stack">
             <Tabs tabs={preview.series.map(s => [s.school.id, s.school.name])} active={preview.series[0]?.school.id} onChange={() => {}} />
-            {preview.series.map(s => <div key={s.school.id} className="stack"><TrendChart points={s.years} /></div>).slice(0, 1)}
+            {preview.series.map(s => {
+              const r = run && !stale ? run.results.find(x => x.school.id === s.school.id) : null;
+              return (
+                <div key={s.school.id} className="stack">
+                  <TrendChart points={s.years} predicted={r ? { year: r.target_year, lit: r.lit.predicted, num: r.num.predicted } : undefined} />
+                </div>
+              );
+            }).slice(0, 1)}
           </div>
         )}
         <p className="note muted" style={{ fontSize: 12 }}>Data dari database. Grafik memakai {preview?.school_count ?? 0} sekolah.</p>

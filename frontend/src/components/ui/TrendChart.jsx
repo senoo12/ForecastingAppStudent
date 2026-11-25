@@ -24,8 +24,8 @@ export default function TrendChart({ points, predicted, height = 290 }) {
       <g key={key}>
         <polyline points={pts.map(p => p.join(',')).join(' ')} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
         {predPt && <line x1={last[0]} y1={last[1]} x2={predPt[0]} y2={predPt[1]} stroke={color} strokeWidth="2" strokeDasharray="5 5" opacity="0.7" />}
-        <g fill="#fff" stroke={color} strokeWidth="2.5">{pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={4.5} />)}</g>
-        {predPt && <circle cx={predPt[0]} cy={predPt[1]} r={5.5} fill="#fff" stroke={color} strokeWidth="2.5" strokeDasharray="2 2" />}
+        <g fill="var(--surface)" stroke={color} strokeWidth="2.5">{pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={4.5} />)}</g>
+        {predPt && <circle cx={predPt[0]} cy={predPt[1]} r={5.5} fill="var(--surface)" stroke={color} strokeWidth="2.5" strokeDasharray="2 2" />}
       </g>
     );
   };

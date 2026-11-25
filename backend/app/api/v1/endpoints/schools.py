@@ -37,7 +37,10 @@ async def _latest_result_with_school(db: AsyncSession, school_id: uuid.UUID) -> 
 async def search_schools(
     q: str | None = None,
     province_id: int | None = None,
-    jenjang: str | None = Query(default=None, pattern="^(SD|SMP|SMA|SMK|MA)$"),
+    jenjang: str | None = Query(
+        default=None,
+        pattern="^(ma|paket c|pps ulya|sma|smag\\.k|smak|smk|smtk|smagk)$",
+    ),
     page: int = Query(default=1, ge=1),
     per_page: int = Query(default=20, ge=1, le=100),
     _: User = Depends(require_role("kemendikbud")),

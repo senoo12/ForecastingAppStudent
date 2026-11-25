@@ -62,7 +62,7 @@ export default function PetaWilayah() {
               {shapes.map(s => {
                 const sc = scoreMap.get(s.id);
                 return (
-                  <path key={s.id} d={s.d} fill={sc ? CAT_COLOR[sc.category] : '#dde1e8'} stroke="#fff" strokeWidth="0.5"
+                  <path key={s.id} d={s.d} fill={sc ? CAT_COLOR[sc.category] : 'var(--soft)'} stroke="var(--surface)" strokeWidth="0.5"
                     style={{ cursor: 'pointer' }} onClick={() => setSelected(s.id)}>
                     <title>{s.name}{sc ? ` – ${fmt(sc.score)}` : ' – Belum ada data'}</title>
                   </path>
@@ -70,7 +70,7 @@ export default function PetaWilayah() {
               })}
             </svg>
           )}
-          <p className="note muted" style={{ fontSize: 12 }}>Batas 34 provinsi (sebelum pemekaran Papua). Skor per provinsi adalah data demo.</p>
+          <p className="note muted" style={{ fontSize: 12 }}>Batas 38 provinsi. Skor per provinsi adalah data demo.</p>
           <div className="legend">
             {LEGEND.map(([k, label]) => <span key={k}><i style={{ background: CAT_COLOR[k] }} />{label}</span>)}
           </div>
