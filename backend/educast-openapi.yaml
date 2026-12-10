@@ -1,0 +1,1676 @@
+openapi: 3.0.3
+info:
+  title: EduCast API
+  version: 1.0.0
+  description: |
+    API untuk aplikasi EduCast (prediksi literasi dan numerasi sekolah), disusun dari desain layout
+    dan ERD. Melayani dua peran:
+
+    - `sekolah`: mengelola data siswa sekolahnya sendiri, melihat tren, dan menjalankan forecast.
+    - `kemendikbud`: mencari sekolah, forecast banyak sekolah atau satu Indonesia, analisis dan peta wilayah.
+
+    Konvensi:
+    - Autentikasi memakai JWT Bearer. Peran dibaca dari token, bukan dari path.
+    - Semua endpoint `/schools/me/...` hanya untuk peran `sekolah` dan otomatis memakai sekolah milik akun.
+    - Skor `lit` dan `num` berskala 0 sampai 100. Tahun berupa 4 digit.
+    - Hasil forecast saat ini berupa 1 tahun ke depan dari tahun terakhir di data.
+    - Waktu memakai ISO 8601 (UTC).
+servers:
+  - url: https://api.educast.example/v1
+    description: Produksi (contoh)
+  - url: http://localhost:8000/api/v1
+    description: Lokal
+tags:
+  - name: Auth
+  - name: Meta
+  - name: Sekolah
+  - name: Data siswa
+  - name: Unggah data
+  - name: Model
+  - name: Forecast
+  - name: Analisis wilayah
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Daftar akun baru
+      description: |
+        Peran `sekolah` wajib menyertakan `npsn` (8 digit, unik). Peran `kemendikbud` wajib menyertakan `unit`.
+        Kata sandi minimal 8 karakter. Setelah berhasil, pengguna masuk melalui `/auth/login`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/RegisterSchool'
+                - $ref: '#/components/schemas/RegisterKemen'
+              discriminator:
+                propertyName: role
+                mapping:
+                  sekolah: '#/components/schemas/RegisterSchool'
+                  kemendikbud: '#/components/schemas/RegisterKemen'
+      responses:
+        '201':
+          description: Akun dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '409':
+          description: Email atau NPSN sudah terdaftar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: email_taken, message: Email ini sudah terdaftar. }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Masuk
+      description: |
+        `role` harus sesuai dengan peran akun. Email yang terdaftar pada peran lain ditolak
+        dengan kode `wrong_role`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Berhasil masuk
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401':
+          description: Email atau kata sandi salah, atau peran tidak sesuai
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                invalid:
+                  value: { code: invalid_credentials, message: Email atau kata sandi salah. }
+                wrongRole:
+                  value: { code: wrong_role, message: Email ini terdaftar pada peran lain. Pilih peran yang sesuai. }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Keluar
+      description: Mencabut token yang sedang dipakai.
+      responses:
+        '204': { description: Berhasil keluar }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profil akun yang sedang masuk
+      description: |
+        Dipakai untuk sapaan di bar atas, menu avatar, dan halaman Profil. Untuk peran `sekolah`
+        field `school` terisi; untuk `kemendikbud` field `unit` terisi.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /meta/data-format:
+    get:
+      tags: [Meta]
+      summary: Format data unggahan
+      description: |
+        Isi halaman Data Sekolah bagian "Format data per kategori": kolom wajib, 92 header,
+        pengelompokan domain, dan pilihan nilai kategori yang diizinkan.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataFormat' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /meta/provinces:
+    get:
+      tags: [Meta]
+      summary: Daftar provinsi
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Province' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /meta/provinces/geojson:
+    get:
+      tags: [Meta]
+      summary: Batas provinsi untuk peta
+      description: GeoJSON FeatureCollection. `properties.province_id` dipakai untuk mewarnai peta dari `/analytics/provinces`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/geo+json:
+              schema: { type: object, description: GeoJSON FeatureCollection }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /schools:
+    get:
+      tags: [Sekolah]
+      summary: Cari sekolah
+      description: |
+        Halaman Cari Sekolah dan daftar pilihan sekolah di Forecast. Hanya peran `kemendikbud`.
+        Pencarian cocok dengan nama atau NPSN.
+      x-roles: [kemendikbud]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Kata kunci nama sekolah, NPSN, atau nama provinsi
+        - name: province_id
+          in: query
+          schema: { type: integer }
+        - name: jenjang
+          in: query
+          schema: { type: string, enum: [SD, SMP, SMA, SMK, MA] }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/SchoolSummary' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /schools/{school_id}:
+    get:
+      tags: [Sekolah]
+      summary: Detail sekolah dan prediksi terbaru
+      description: |
+        Header detail (nama, NPSN, wilayah, jenjang, status) plus prediksi forecast terbaru
+        sekolah itu bila ada. Dipakai tab Ringkasan, Detail Prediksi, Tren Historis,
+        Faktor Dominan, dan Rekomendasi di Cari Sekolah.
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/SchoolId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchoolDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schools/{school_id}/history:
+    get:
+      tags: [Sekolah]
+      summary: Rata-rata LIT dan NUM per tahun sebuah sekolah
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/SchoolId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/YearlySeries' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schools/me:
+    get:
+      tags: [Sekolah]
+      summary: Data sekolah milik akun
+      description: Dipakai kartu identitas di sidebar dan halaman Profil. Data bersifat baca saja.
+      x-roles: [sekolah]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/School' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /schools/me/dashboard:
+    get:
+      tags: [Sekolah]
+      summary: Ringkasan Beranda sekolah
+      description: |
+        Isi Beranda peran Sekolah: jumlah siswa, rentang tahun, rata-rata LIT dan NUM tahun terakhir,
+        deret tren per tahun, dan forecast terbaru (jika ada dan masih sesuai data).
+        `forecast` bernilai null bila data berubah sejak forecast terakhir.
+      x-roles: [sekolah]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchoolDashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /schools/me/records:
+    get:
+      tags: [Data siswa]
+      summary: Daftar data per siswa
+      description: |
+        Tabel "Data per siswa" di Data Sekolah. Pencarian pada `kd_siswa`.
+        Setiap baris memuat kolom wajib dan beberapa kolom ringkas.
+      x-roles: [sekolah]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Cari kd_siswa
+        - name: tahun
+          in: query
+          schema: { type: integer, minimum: 1000, maximum: 9999 }
+        - $ref: '#/components/parameters/Page'
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/StudentRecordRow' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Data siswa]
+      summary: Hapus semua data siswa
+      description: |
+        Tombol "Hapus semua data". Menghapus seluruh baris siswa sekolah ini beserta tabel domainnya,
+        dan mencatat satu entri riwayat dengan mode `hapus`. Forecast lama dianggap kedaluwarsa.
+        Klien wajib mengirim `confirm=true`.
+      x-roles: [sekolah]
+      parameters:
+        - name: confirm
+          in: query
+          required: true
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Data dihapus
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted_rows: { type: integer }
+        '400':
+          description: Parameter confirm tidak ada atau bukan true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /schools/me/records/summary:
+    get:
+      tags: [Data siswa]
+      summary: Ringkasan per tahun
+      description: Tabel "Ringkasan per tahun" dan filter tahun di Data Sekolah.
+      x-roles: [sekolah]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /schools/me/records/{record_id}:
+    get:
+      tags: [Data siswa]
+      summary: Detail satu siswa (semua kategori)
+      description: Popup "Detail siswa", dikelompokkan per kategori.
+      x-roles: [sekolah]
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentRecordFull' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schools/me/records/domains/{domain}:
+    get:
+      tags: [Data siswa]
+      summary: Data semua siswa untuk satu kategori
+      description: |
+        Popup "Detail" pada kartu kategori. `domain`:
+        `wajib` (tahun, lit, num), `a` (profil sekolah dan wilayah), `b` (sumber daya dan fasilitas),
+        `c` (latar belakang siswa bg*), `d` (indikator asesmen dan SES), `lain` (kolom lain dan dikecualikan).
+        Kolom opsional (EXTRA_AN, subskor) hanya muncul bila ada isinya.
+      x-roles: [sekolah]
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          schema: { type: string, enum: [wajib, a, b, c, d, lain] }
+        - $ref: '#/components/parameters/Page'
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DomainRecordPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /schools/me/uploads/validate:
+    post:
+      tags: [Unggah data]
+      summary: Periksa file sebelum diterapkan
+      description: |
+        Langkah 1 dari 2. Tombol "Periksa data". Berkas tidak mengubah data apa pun.
+        Hasilnya berupa `upload_id` yang berlaku 30 menit dan dipakai di `/commit`.
+
+        Aturan validasi per baris (baris yang gagal ditolak, baris lain tetap valid):
+        - `kd_siswa` wajib, tidak boleh ganda di dalam file.
+        - Mode `tambah`: `kd_siswa` yang sudah ada di sekolah ditolak (tidak ditambah dan tidak menimpa data lama).
+        - Mode `ganti`: data lama akan dihapus seluruhnya, jadi duplikat dengan data lama tidak diperiksa.
+        - `tahun` 4 digit. `lit` dan `num` wajib, angka 0 sampai 100; desimal boleh titik atau koma.
+        - `kd_sekolah` (opsional) harus sama dengan NPSN sekolah.
+        - Kolom kategori harus salah satu pilihan di `/meta/data-format` (tanpa membedakan huruf besar kecil); kosong dibiarkan.
+        - Kolom numerik lain, bila diisi, harus berupa angka.
+
+        Kesalahan tingkat file (header wajib tidak ada, kolom tidak dikenali, berkas kosong) dikembalikan
+        sebagai 422 dan tidak menghasilkan `upload_id`.
+      x-roles: [sekolah]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [mode, file]
+              properties:
+                mode: { $ref: '#/components/schemas/UploadMode' }
+                file: { type: string, format: binary, description: Berkas CSV (pemisah koma atau titik koma) }
+          application/json:
+            schema:
+              type: object
+              required: [mode, csv_text]
+              properties:
+                mode: { $ref: '#/components/schemas/UploadMode' }
+                source_name: { type: string, description: Nama sumber untuk riwayat, contoh nama berkas }
+                csv_text: { type: string, description: Isi CSV yang ditempel }
+      responses:
+        '200':
+          description: Hasil pemeriksaan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadValidation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Berkas terlalu besar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: Kesalahan tingkat file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                missingColumns:
+                  value:
+                    code: missing_required_columns
+                    message: 'Kolom wajib tidak ditemukan: lit, num. Nama kolom harus persis (huruf kecil, tanpa spasi).'
+                    details: { missing: [lit, num] }
+                unknownColumns:
+                  value:
+                    code: unknown_columns
+                    message: 'Kolom tidak dikenali: foo.'
+                    details: { unknown: [foo] }
+                empty:
+                  value: { code: empty_file, message: Belum ada data. Pilih file atau tempel isi CSV. }
+  /schools/me/uploads/{upload_id}/commit:
+    post:
+      tags: [Unggah data]
+      summary: Terapkan hasil pemeriksaan
+      description: |
+        Langkah 2 dari 2. Tombol "Tambahkan N baris" atau "Ganti semua data". Hanya baris valid yang diterapkan.
+        Mode `ganti` menghapus seluruh data lama lalu menyimpan baris valid; bila tidak ada baris valid, data lama
+        tidak diubah dan endpoint mengembalikan 409. Semua terjadi dalam satu transaksi dan mencatat satu entri riwayat.
+        Setelah berhasil, forecast sebelumnya menjadi kedaluwarsa.
+      x-roles: [sekolah]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+      responses:
+        '201':
+          description: Data diterapkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadLog' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Tidak ada baris valid, atau data sekolah berubah sejak pemeriksaan (duplikat baru muncul)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                none:
+                  value: { code: no_valid_rows, message: Tidak ada baris valid, data tidak diubah. }
+                changed:
+                  value: { code: data_changed, message: Data sekolah berubah sejak pemeriksaan. Periksa ulang file. }
+        '410':
+          description: upload_id sudah kedaluwarsa atau sudah diterapkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /schools/me/uploads/{upload_id}:
+    delete:
+      tags: [Unggah data]
+      summary: Batalkan hasil pemeriksaan
+      description: Tombol "Batal" pada hasil pemeriksaan. Tidak mengubah data.
+      x-roles: [sekolah]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+      responses:
+        '204': { description: Dibatalkan }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schools/me/uploads:
+    get:
+      tags: [Unggah data]
+      summary: Riwayat unggahan
+      description: Popup "Riwayat" di Data Sekolah. Urut terbaru lebih dulu.
+      x-roles: [sekolah]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/UploadLog' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /models:
+    get:
+      tags: [Model]
+      summary: Daftar model forecast beserta nilai evaluasi
+      description: |
+        Isi dropdown Model (enam pilihan) dan tabel validasi di halaman Tentang Model.
+        Angka yang terkecil pada tiap kolom ditandai klien (`is_best`).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ForecastModel' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /models/{model_id}:
+    get:
+      tags: [Model]
+      summary: Detail satu model
+      parameters:
+        - name: model_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastModel' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /schools/me/forecasts:
+    post:
+      tags: [Forecast]
+      summary: Jalankan forecast untuk sekolah sendiri
+      description: |
+        Tombol "Forecast tahun {N}" di Beranda sekolah. Memakai seluruh data siswa yang tersimpan
+        (tidak mengunggah file satu per satu). Rata-rata LIT dan NUM per tahun dihitung dari tabel,
+        lalu tahun berikutnya diramal untuk setiap target. `target_year` selalu tahun terakhir data + 1.
+
+        Dapat gagal dengan `422 no_data` bila sekolah belum punya data. Bila data hanya mencakup kurang dari
+        3 tahun, hasil tetap dikembalikan dengan `warnings` berisi `short_history`.
+      x-roles: [sekolah]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model_id]
+              properties:
+                model_id: { type: integer }
+      responses:
+        '201':
+          description: Forecast dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastRunDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Tidak ada data atau model tidak dikenal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: no_data, message: Belum ada data. Unggah data terlebih dahulu. }
+    get:
+      tags: [Forecast]
+      summary: Riwayat forecast sekolah sendiri
+      x-roles: [sekolah]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ForecastRun' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /forecasts:
+    post:
+      tags: [Forecast]
+      summary: Jalankan forecast (Kemendikbud)
+      description: |
+        Halaman Forecast peran Kemendikbud.
+
+        - `scope = national`: satu Indonesia. Data rata-rata seluruh sekolah di database dipakai sebagai
+          masukan dan hasilnya satu baris `ForecastResult` tanpa `school`.
+        - `scope = schools`: banyak sekolah. Forecast dihitung untuk masing-masing sekolah di `school_ids`
+          (bukan rata-rata), sehingga hasilnya satu `ForecastResult` per sekolah.
+
+        Rata-rata nasional saat ini rata-rata biasa antarsekolah tanpa bobot jumlah siswa.
+      x-roles: [kemendikbud]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KemenForecastRequest' }
+            examples:
+              national:
+                value: { scope: national, model_id: 1 }
+              schools:
+                value: { scope: schools, model_id: 1, school_ids: [ 'f4b2f1a0-0000-0000-0000-000000000001', 'f4b2f1a0-0000-0000-0000-000000000002' ] }
+      responses:
+        '201':
+          description: Forecast dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastRunDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      tags: [Forecast]
+      summary: Riwayat forecast (Kemendikbud)
+      x-roles: [kemendikbud]
+      parameters:
+        - name: scope
+          in: query
+          schema: { type: string, enum: [national, schools] }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ForecastRun' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /forecasts/{run_id}:
+    get:
+      tags: [Forecast]
+      summary: Detail satu forecast beserta hasilnya
+      description: |
+        Peran `sekolah` hanya dapat membuka forecast miliknya; `kemendikbud` dapat membuka semua.
+        `stale = true` bila data sumber sudah berubah sejak forecast dibuat (klien menampilkan
+        "Pengaturan berubah, tekan Forecast ulang").
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastRunDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Forecast]
+      summary: Hapus forecast
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '204': { description: Dihapus }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /forecasts/{run_id}/results/{result_id}:
+    get:
+      tags: [Forecast]
+      summary: Detail satu hasil forecast
+      description: |
+        Dipakai tab hasil per sekolah (banyak sekolah) atau hasil satu Indonesia: gauge, tren dengan titik prediksi,
+        dan perbandingan dengan tahun terakhir.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/ResultId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /forecasts/{run_id}/results/{result_id}/shap:
+    get:
+      tags: [Forecast]
+      summary: Penjelasan SHAP
+      description: |
+        Tab SHAP dan kartu "Penjelasan SHAP" di Detail Prediksi. Untuk tiap target (literasi dan numerasi)
+        mengembalikan base value, daftar kontribusi fitur teratas, dan prediksi, dengan
+        `base_value + sum(values) = prediction` (toleransi pembulatan).
+        Fitur utamanya `lit_lag1` atau `num_lag1`. Daftar fitur lain bergantung pada model yang dipilih
+        (A sampai D memakai domain masing-masing; E_sel dan E_gabungan memakai gabungan domain).
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/ResultId'
+        - name: top
+          in: query
+          schema: { type: integer, default: 8, minimum: 1, maximum: 30 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lit, num]
+                properties:
+                  lit: { $ref: '#/components/schemas/ShapExplanation' }
+                  num: { $ref: '#/components/schemas/ShapExplanation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /forecasts/{run_id}/results/{result_id}/recommendations:
+    get:
+      tags: [Forecast]
+      summary: Rekomendasi peningkatan
+      description: |
+        Tab Rekomendasi. `focus_target` adalah target dengan prediksi lebih rendah (banner "Fokus utama").
+        Teks rekomendasi disusun dari hasil prediksi dan faktor dominan.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/ResultId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationSet' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /forecasts/{run_id}/summary:
+    get:
+      tags: [Forecast]
+      summary: Ringkasan forecast banyak sekolah
+      description: |
+        Kartu "Perbandingan sekolah terpilih" dan tabel "Prediksi per sekolah": jumlah naik dan turun,
+        sebaran kategori, serta baris per sekolah. Hanya untuk run dengan `scope = schools`
+        atau `national` (untuk national, `rows` berisi sekolah sumber rata-rata).
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /forecasts/preview-trend:
+    get:
+      tags: [Forecast]
+      summary: Tren per tahun sebelum forecast (Kemendikbud)
+      description: |
+        Grafik "Tren Literasi dan Numerasi per tahun" di halaman Forecast sebelum tombol ditekan.
+        `scope = national` mengembalikan rata-rata seluruh sekolah; `scope = schools` mengembalikan satu deret
+        per sekolah di `school_ids`.
+      x-roles: [kemendikbud]
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema: { type: string, enum: [national, schools] }
+        - name: school_ids
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scope: { type: string, enum: [national, schools] }
+                  school_count: { type: integer }
+                  series:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        school: { $ref: '#/components/schemas/SchoolRef' }
+                        years:
+                          type: array
+                          items: { $ref: '#/components/schemas/YearPoint' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /analytics/overview:
+    get:
+      tags: [Analisis wilayah]
+      summary: KPI Beranda Kemendikbud
+      description: "Empat kartu: total sekolah, persen stabil atau meningkat, persen berisiko menurun, persen perlu perhatian khusus."
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/TargetParam'
+        - $ref: '#/components/parameters/YearParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Overview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /analytics/distribution:
+    get:
+      tags: [Analisis wilayah]
+      summary: Sebaran kategori prediksi
+      description: "Halaman Analisis dan Prediksi. Pilihan `target`: literasi atau numerasi."
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/TargetParam'
+        - $ref: '#/components/parameters/YearParam'
+        - name: province_id
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Distribution' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /analytics/provinces:
+    get:
+      tags: [Analisis wilayah]
+      summary: Skor dan kategori per provinsi
+      description: Mewarnai Peta Wilayah dan peringkat provinsi.
+      x-roles: [kemendikbud]
+      parameters:
+        - $ref: '#/components/parameters/TargetParam'
+        - $ref: '#/components/parameters/YearParam'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 40 }
+          description: Batasi ke N provinsi teratas (peringkat)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProvinceScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /analytics/provinces/{province_id}:
+    get:
+      tags: [Analisis wilayah]
+      summary: Ringkasan satu provinsi
+      description: "Panel 'Ringkasan wilayah': jumlah sekolah, skor, kategori, dan sebaran kategori."
+      x-roles: [kemendikbud]
+      parameters:
+        - name: province_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - $ref: '#/components/parameters/TargetParam'
+        - $ref: '#/components/parameters/YearParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProvinceScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, default: 1, minimum: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+    SchoolId:
+      name: school_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RecordId:
+      name: record_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UploadId:
+      name: upload_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ResultId:
+      name: result_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TargetParam:
+      name: target
+      in: query
+      required: true
+      schema: { $ref: '#/components/schemas/Target' }
+    YearParam:
+      name: year
+      in: query
+      description: Tahun prediksi. Bila kosong dipakai tahun prediksi terbaru.
+      schema: { type: integer }
+  responses:
+    Unauthorized:
+      description: Token tidak ada atau tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: unauthorized, message: Silakan masuk terlebih dahulu. }
+    Forbidden:
+      description: Peran tidak boleh mengakses endpoint ini
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: forbidden, message: Peran Anda tidak dapat membuka halaman ini. }
+    NotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: not_found, message: Data tidak ditemukan. }
+    ValidationError:
+      description: Isian tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: validation_error
+            message: NPSN harus 8 digit angka.
+            details: { field: npsn }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string, description: Pesan berbahasa Indonesia yang siap ditampilkan }
+        details: { type: object, additionalProperties: true }
+    PageMeta:
+      type: object
+      required: [page, per_page, total, total_pages]
+      properties:
+        page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
+    Role:
+      type: string
+      enum: [sekolah, kemendikbud]
+    Target:
+      type: string
+      enum: [lit, num]
+      description: "`lit` literasi, `num` numerasi."
+    Category:
+      type: string
+      enum: [sangat_baik, baik, sedang, kurang, perlu_perhatian]
+      description: |
+        Kategori dari skor (0 sampai 100): `sangat_baik` ≥ 85, `baik` 70 sampai < 85, `sedang` 55 sampai < 70,
+        `kurang` 40 sampai < 55, `perlu_perhatian` < 40.
+    UploadMode:
+      type: string
+      enum: [tambah, ganti]
+      description: |
+        `tambah` menambah baris dengan kd_siswa baru; kd_siswa yang sudah ada ditolak.
+        `ganti` menghapus seluruh data lama lalu menggantinya dengan isi berkas.
+
+    RegisterSchool:
+      type: object
+      required: [role, name, npsn, email, password, password_confirmation]
+      properties:
+        role: { type: string, enum: [sekolah] }
+        name: { type: string, minLength: 3, example: SMA Negeri 1 }
+        npsn: { type: string, pattern: '^[0-9]{8}$', example: '80808080' }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, format: password }
+        password_confirmation: { type: string, format: password }
+    RegisterKemen:
+      type: object
+      required: [role, name, unit, email, password, password_confirmation]
+      properties:
+        role: { type: string, enum: [kemendikbud] }
+        name: { type: string, minLength: 3 }
+        unit:
+          type: string
+          example: Pusat Asesmen Pendidikan
+          description: Unit kerja, misalnya Pusat Asesmen Pendidikan, Direktorat Jenderal PAUD Dikdasmen, Dinas Pendidikan Provinsi, Dinas Pendidikan Kabupaten/Kota, atau Lainnya.
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, format: password }
+        password_confirmation: { type: string, format: password }
+    LoginRequest:
+      type: object
+      required: [role, email, password]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    AuthResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Detik }
+        user: { $ref: '#/components/schemas/User' }
+    User:
+      type: object
+      required: [id, email, role, name]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        name: { type: string }
+        unit: { type: string, nullable: true, description: Hanya untuk kemendikbud }
+        school: { allOf: [ { $ref: '#/components/schemas/School' } ], nullable: true, description: Hanya untuk sekolah }
+        created_at: { type: string, format: date-time }
+
+    Province:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string, example: Jawa Barat }
+    School:
+      type: object
+      required: [id, npsn, name]
+      properties:
+        id: { type: string, format: uuid }
+        npsn: { type: string, example: '80808080' }
+        name: { type: string }
+        jenjang: { type: string, enum: [SD, SMP, SMA, SMK, MA] }
+        status: { type: string, enum: [negeri, swasta], nullable: true }
+        province: { $ref: '#/components/schemas/Province' }
+        region: { type: string, nullable: true, description: 'Kabupaten atau kota, contoh: Kab. Contoh' }
+    SchoolRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        npsn: { type: string }
+        name: { type: string }
+        province: { type: string }
+    SchoolSummary:
+      allOf:
+        - $ref: '#/components/schemas/School'
+        - type: object
+          properties:
+            latest_prediction:
+              type: object
+              nullable: true
+              description: Skor prediksi terbaru (rata-rata lit dan num) untuk daftar hasil pencarian
+              properties:
+                score: { type: number }
+                category: { $ref: '#/components/schemas/Category' }
+                target_year: { type: integer }
+    SchoolDetail:
+      allOf:
+        - $ref: '#/components/schemas/School'
+        - type: object
+          properties:
+            latest_forecast:
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/ForecastResult'
+            history:
+              type: array
+              items: { $ref: '#/components/schemas/YearPoint' }
+    YearPoint:
+      type: object
+      required: [year, lit, num]
+      properties:
+        year: { type: integer, example: 2025 }
+        lit: { type: number, example: 62.3 }
+        num: { type: number, example: 56.1 }
+        n: { type: integer, description: Jumlah siswa atau sekolah yang dirata-ratakan }
+    YearlySeries:
+      type: object
+      properties:
+        years:
+          type: array
+          items: { $ref: '#/components/schemas/YearPoint' }
+    SchoolDashboard:
+      type: object
+      required: [student_count, years]
+      properties:
+        student_count: { type: integer }
+        first_year: { type: integer, nullable: true }
+        last_year: { type: integer, nullable: true }
+        last_lit: { type: number, nullable: true }
+        last_num: { type: number, nullable: true }
+        years:
+          type: array
+          items: { $ref: '#/components/schemas/YearPoint' }
+        warnings:
+          type: array
+          items: { type: string, enum: [short_history] }
+          description: '`short_history` bila data kurang dari 3 tahun.'
+        forecast:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ForecastRunDetail'
+
+    StudentRecordRow:
+      type: object
+      required: [id, kd_siswa, tahun, lit, num]
+      properties:
+        id: { type: string, format: uuid }
+        kd_siswa: { type: string }
+        tahun: { type: integer }
+        jenis_sek: { type: string, nullable: true }
+        sts_sek: { type: string, nullable: true }
+        lit: { type: number }
+        num: { type: number }
+    StudentRecordCore:
+      type: object
+      required: [id, kd_siswa, tahun, lit, num]
+      properties:
+        id: { type: string, format: uuid }
+        kd_siswa: { type: string }
+        tahun: { type: integer }
+        lit: { type: number, minimum: 0, maximum: 100 }
+        num: { type: number, minimum: 0, maximum: 100 }
+    StudentRecordFull:
+      allOf:
+        - $ref: '#/components/schemas/StudentRecordCore'
+        - type: object
+          properties:
+            domain_a: { $ref: '#/components/schemas/DomainA' }
+            domain_b: { $ref: '#/components/schemas/DomainB' }
+            domain_c: { $ref: '#/components/schemas/DomainC' }
+            domain_d: { $ref: '#/components/schemas/DomainD' }
+            lain: { $ref: '#/components/schemas/DomainOther' }
+    DomainA:
+      type: object
+      description: Profil sekolah dan wilayah. Nilai kategori harus salah satu pilihan di `/meta/data-format`.
+      properties:
+        jenis_sek: { type: string, nullable: true }
+        sts_sek: { type: string, nullable: true }
+        kurikulum: { type: string, nullable: true }
+        daerah_khusus: { type: string, nullable: true }
+        kd_kokab: { type: string, nullable: true }
+        wilayah_bagian: { type: string, nullable: true }
+        jenis_wilayah: { type: string, nullable: true }
+        status_wilayah: { type: string, nullable: true }
+    DomainB:
+      type: object
+      description: Sumber daya dan fasilitas.
+      properties:
+        proporsi_pendidik_min_s1: { type: number, nullable: true }
+        proporsi_pendidik_sertifikasi: { type: number, nullable: true }
+        jumlah_peserta_didik: { type: number, nullable: true }
+        jumlah_pendidik: { type: number, nullable: true }
+        rasio_pendidik_peserta_didik: { type: number, nullable: true }
+        jumlah_r_kelas: { type: number, nullable: true }
+        ketersediaan_internet: { type: string, enum: [ada, tidak ada], nullable: true }
+        ketersediaan_listrik: { type: string, enum: [ada, tidak ada], nullable: true }
+        jumlah_komp_milik: { type: number, nullable: true }
+        jumlah_perpus: { type: number, nullable: true }
+        jumlah_rombel: { type: number, nullable: true }
+        jumlah_siswa_rombel: { type: number, nullable: true }
+        jumlah_siswa_penerima_pip: { type: number, nullable: true }
+        rasio_siswa_penerima_pip: { type: number, nullable: true }
+    DomainC:
+      type: object
+      description: Latar belakang siswa. bg13 dan bg14 dikecualikan. Nilai berupa pilihan kategori per kolom.
+      properties:
+        bg1: { type: string, nullable: true }
+        bg2: { type: string, nullable: true }
+        bg3: { type: string, nullable: true }
+        bg4: { type: string, nullable: true }
+        bg5: { type: string, nullable: true }
+        bg6: { type: string, nullable: true }
+        bg7: { type: string, nullable: true }
+        bg8: { type: string, nullable: true }
+        bg9: { type: string, nullable: true }
+        bg10: { type: string, nullable: true }
+        bg11: { type: string, nullable: true }
+        bg12: { type: string, nullable: true }
+        bg15: { type: string, nullable: true }
+        bg16: { type: string, nullable: true }
+        bg17: { type: string, nullable: true }
+        bg18: { type: string, nullable: true }
+        bg19: { type: string, nullable: true }
+        bg20: { type: string, nullable: true }
+        bg21: { type: string, nullable: true }
+        bg22: { type: string, nullable: true }
+        bg23: { type: string, nullable: true }
+        bg24: { type: string, nullable: true }
+        bg25: { type: string, nullable: true }
+    DomainD:
+      type: object
+      description: |
+        Indikator asesmen dan SES (angka). Termasuk kolom opsional EXTRA_AN
+        (spab_1 sampai nkre) dan SES/IASP (ses_sekolah, iasp) bila ada.
+      properties:
+        ses_siswa: { type: number, nullable: true }
+        ach: { type: number, nullable: true }
+        ain: { type: number, nullable: true }
+        akc: { type: number, nullable: true }
+        bul: { type: number, nullable: true }
+        caf: { type: number, nullable: true }
+        dib: { type: number, nullable: true }
+        dic: { type: number, nullable: true }
+        die: { type: number, nullable: true }
+        ecp: { type: number, nullable: true }
+        enp: { type: number, nullable: true }
+        eqc: { type: number, nullable: true }
+        eqr: { type: number, nullable: true }
+        esa: { type: number, nullable: true }
+        esv: { type: number, nullable: true }
+        isb: { type: number, nullable: true }
+        itb: { type: number, nullable: true }
+        kkg: { type: number, nullable: true }
+        occ: { type: number, nullable: true }
+        pbr: { type: number, nullable: true }
+        pbu: { type: number, nullable: true }
+        pcp: { type: number, nullable: true }
+        pkg: { type: number, nullable: true }
+        plit: { type: number, nullable: true }
+        pmu: { type: number, nullable: true }
+        pnum: { type: number, nullable: true }
+        pot: { type: number, nullable: true }
+        psa: { type: number, nullable: true }
+        psv: { type: number, nullable: true }
+        rkg: { type: number, nullable: true }
+        rpi: { type: number, nullable: true }
+        saf: { type: number, nullable: true }
+        sbu: { type: number, nullable: true }
+        skg: { type: number, nullable: true }
+        tas: { type: number, nullable: true }
+        toc: { type: number, nullable: true }
+        tor: { type: number, nullable: true }
+        tsc: { type: number, nullable: true }
+        wel: { type: number, nullable: true }
+        ses_sekolah: { type: number, nullable: true }
+        iasp: { type: number, nullable: true }
+      additionalProperties:
+        type: number
+        nullable: true
+    DomainOther:
+      type: object
+      description: Kolom lain dan dikecualikan dari fitur (pendidikan_sederajat, pip_recalc, bcp, subskor NUM dan LIT).
+      properties:
+        pendidikan_sederajat: { type: string, nullable: true }
+        pip_recalc: { type: number, nullable: true }
+        bcp: { type: number, nullable: true }
+      additionalProperties:
+        type: number
+        nullable: true
+    RecordSummary:
+      type: object
+      required: [student_count, years]
+      properties:
+        student_count: { type: integer }
+        years:
+          type: array
+          items:
+            type: object
+            required: [year, students, lit, num]
+            properties:
+              year: { type: integer }
+              students: { type: integer }
+              lit: { type: number }
+              num: { type: number }
+    DomainRecordPage:
+      type: object
+      required: [domain, columns, data, meta]
+      properties:
+        domain: { type: string, enum: [wajib, a, b, c, d, lain] }
+        columns:
+          type: array
+          items: { type: string }
+          description: Kolom yang ditampilkan, di luar kd_siswa dan tahun yang selalu ada.
+        data:
+          type: array
+          items:
+            type: object
+            required: [kd_siswa, tahun, values]
+            properties:
+              kd_siswa: { type: string }
+              tahun: { type: integer }
+              values:
+                type: object
+                additionalProperties:
+                  oneOf: [ { type: string }, { type: number }, { type: 'null' } ]
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    DataFormat:
+      type: object
+      required: [required_columns, headers, domains, categories]
+      properties:
+        required_columns:
+          type: array
+          items:
+            type: object
+            properties:
+              column: { type: string, example: lit dan num }
+              meaning: { type: string }
+              rule: { type: string }
+        headers:
+          type: array
+          items: { type: string }
+          description: 92 nama kolom (huruf kecil, tanpa spasi).
+        domains:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string, enum: [wajib, a, b, c, d, lain] }
+              title: { type: string }
+              columns:
+                type: array
+                items: { type: string }
+              optional_groups:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    title: { type: string }
+                    columns:
+                      type: array
+                      items: { type: string }
+        categories:
+          type: object
+          description: |
+            Pilihan nilai yang diizinkan per kolom kategori. Untuk `jenis_sek` dan `kurikulum`
+            nilainya dibedakan per versi (`v1`, `v2`).
+          additionalProperties:
+            oneOf:
+              - type: array
+                items: { type: string }
+              - type: object
+                additionalProperties:
+                  type: array
+                  items: { type: string }
+          example:
+            sts_sek: [negeri, swasta]
+            jenis_sek:
+              v1: [sma, smk, ma]
+              v2: [sma, smk, ma, paket c, pps ulya, smagk, smtk]
+
+    UploadValidation:
+      type: object
+      required: [upload_id, mode, total_rows, valid_rows, rejected_rows, rejections, expires_at]
+      properties:
+        upload_id: { type: string, format: uuid }
+        mode: { $ref: '#/components/schemas/UploadMode' }
+        source_name: { type: string }
+        total_rows: { type: integer }
+        valid_rows: { type: integer }
+        rejected_rows: { type: integer }
+        existing_rows_replaced:
+          type: integer
+          description: Jumlah baris lama yang akan dihapus (hanya mode ganti).
+        rejections:
+          type: array
+          description: Maksimal 100 baris pertama; jumlah penuh ada di `rejected_rows`.
+          items: { $ref: '#/components/schemas/RowRejection' }
+        expires_at: { type: string, format: date-time }
+    RowRejection:
+      type: object
+      required: [line, kd_siswa, code, reason]
+      properties:
+        line: { type: integer, description: Nomor baris di berkas (header = 1) }
+        kd_siswa: { type: string }
+        code:
+          type: string
+          enum:
+            - kd_siswa_empty
+            - kd_siswa_exists
+            - kd_siswa_duplicate_in_file
+            - year_invalid
+            - score_missing_or_not_number
+            - score_out_of_range
+            - school_code_mismatch
+            - category_invalid
+            - number_invalid
+        reason: { type: string, example: 'kd_siswa sudah ada (tidak bisa ditambah atau diganti)' }
+        column: { type: string, nullable: true }
+        value: { type: string, nullable: true }
+    UploadLog:
+      type: object
+      required: [id, mode, rows_added, rows_rejected, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, description: Nama berkas atau "CSV ditempel" }
+        mode:
+          type: string
+          enum: [tambah, ganti, hapus]
+        rows_added: { type: integer }
+        rows_rejected: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    Metrics:
+      type: object
+      required: [smape, mae, rmse]
+      properties:
+        smape: { type: number, description: Persen }
+        mae: { type: number }
+        rmse: { type: number }
+    ForecastModel:
+      type: object
+      required: [id, name, metrics]
+      properties:
+        id: { type: integer }
+        name:
+          type: string
+          enum:
+            - E_sel
+            - E_gabungan
+            - D_sosek_agregat_iklim_akreditasi
+            - C_sosek_siswa
+            - B_sumberdaya_sekolah
+            - A_identitas_wilayah
+        metrics:
+          type: object
+          description: Galat pada data validasi. Angka lebih kecil berarti lebih akurat.
+          properties:
+            gabungan: { $ref: '#/components/schemas/Metrics' }
+            num: { $ref: '#/components/schemas/Metrics' }
+            lit:
+              allOf:
+                - $ref: '#/components/schemas/Metrics'
+              nullable: true
+          example:
+            gabungan: { smape: 7.04, mae: 4.169, rmse: 5.552 }
+            num: { smape: 6.35, mae: 3.546, rmse: 4.733 }
+
+    KemenForecastRequest:
+      type: object
+      required: [scope, model_id]
+      properties:
+        scope: { type: string, enum: [national, schools] }
+        model_id: { type: integer }
+        school_ids:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+          description: Wajib bila `scope = schools`; diabaikan bila `national`.
+    ForecastRun:
+      type: object
+      required: [id, scope, model, target_year, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        scope: { type: string, enum: [school, national, schools] }
+        model: { $ref: '#/components/schemas/ForecastModelRef' }
+        target_year: { type: integer, example: 2026 }
+        school_count: { type: integer }
+        stale: { type: boolean, description: true bila data sumber berubah sejak forecast dibuat }
+        created_at: { type: string, format: date-time }
+    ForecastModelRef:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    ForecastRunDetail:
+      allOf:
+        - $ref: '#/components/schemas/ForecastRun'
+        - type: object
+          required: [results]
+          properties:
+            warnings:
+              type: array
+              items: { type: string, enum: [short_history] }
+            source_rows: { type: integer, description: Jumlah baris data yang dipakai }
+            results:
+              type: array
+              items: { $ref: '#/components/schemas/ForecastResult' }
+    TargetPrediction:
+      type: object
+      required: [last, predicted, delta, category]
+      properties:
+        last: { type: number, description: Rata-rata tahun terakhir di data }
+        predicted: { type: number, description: Skor prediksi (0 sampai 100) }
+        delta: { type: number, description: predicted dikurangi last }
+        category: { $ref: '#/components/schemas/Category' }
+    ForecastResult:
+      type: object
+      required: [id, run_id, last_year, target_year, lit, num, trend, history]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        school:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/SchoolRef'
+          description: Kosong untuk forecast satu Indonesia.
+        label: { type: string, description: 'Nama sekolah atau "Satu Indonesia (rata-rata N sekolah)"' }
+        last_year: { type: integer }
+        target_year: { type: integer }
+        lit: { $ref: '#/components/schemas/TargetPrediction' }
+        num: { $ref: '#/components/schemas/TargetPrediction' }
+        overall_category:
+          allOf:
+            - $ref: '#/components/schemas/Category'
+          description: Kategori dari rata-rata lit dan num prediksi.
+        trend: { type: string, enum: [naik, turun], description: Berdasarkan jumlah lit + num dibanding tahun terakhir }
+        focus_target:
+          allOf:
+            - $ref: '#/components/schemas/Target'
+          description: Target dengan prediksi lebih rendah (Fokus utama).
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/YearPoint' }
+    ForecastSummary:
+      type: object
+      properties:
+        school_count: { type: integer }
+        up_count: { type: integer }
+        down_count: { type: integer }
+        distribution:
+          type: array
+          items:
+            type: object
+            properties:
+              category: { $ref: '#/components/schemas/Category' }
+              percent: { type: integer }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              result_id: { type: string, format: uuid }
+              school: { $ref: '#/components/schemas/SchoolRef' }
+              last_year: { type: integer }
+              lit_last: { type: number }
+              lit_predicted: { type: number }
+              num_last: { type: number }
+              num_predicted: { type: number }
+              category: { $ref: '#/components/schemas/Category' }
+              trend: { type: string, enum: [naik, turun] }
+    ShapItem:
+      type: object
+      required: [feature, value]
+      properties:
+        feature: { type: string, example: lit_lag1 }
+        value: { type: number, description: Positif menaikkan prediksi, negatif menurunkan }
+    ShapExplanation:
+      type: object
+      required: [target, base_value, prediction, items]
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+        base_value: { type: number }
+        prediction: { type: number }
+        items:
+          type: array
+          description: Urut dari pengaruh terbesar (nilai absolut).
+          items: { $ref: '#/components/schemas/ShapItem' }
+    Recommendation:
+      type: object
+      required: [priority, title, description]
+      properties:
+        priority: { type: string, enum: [tinggi, sedang] }
+        title: { type: string, example: Penguatan Pembelajaran Numerasi }
+        description: { type: string }
+    RecommendationSet:
+      type: object
+      properties:
+        focus_target: { $ref: '#/components/schemas/Target' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Recommendation' }
+
+    Overview:
+      type: object
+      properties:
+        year: { type: integer }
+        total_schools: { type: integer, example: 436897 }
+        stable_or_up_percent: { type: number, example: 83 }
+        declining_percent: { type: number, example: 12 }
+        special_attention_percent: { type: number, example: 5 }
+    Distribution:
+      type: object
+      required: [target, year, buckets]
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+        year: { type: integer }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [category, count, percent]
+            properties:
+              category: { $ref: '#/components/schemas/Category' }
+              count: { type: integer }
+              percent: { type: integer }
+    ProvinceScore:
+      type: object
+      required: [province, score, category, school_count]
+      properties:
+        province: { $ref: '#/components/schemas/Province' }
+        target: { $ref: '#/components/schemas/Target' }
+        year: { type: integer }
+        score: { type: number }
+        category: { $ref: '#/components/schemas/Category' }
+        school_count: { type: integer, example: 12463 }
+        distribution:
+          type: array
+          items:
+            type: object
+            properties:
+              category: { $ref: '#/components/schemas/Category' }
+              percent: { type: integer }

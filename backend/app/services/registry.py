@@ -126,14 +126,14 @@ class ModelRegistry:
                 row[c] = fv
         for c in cat_cols:
             v = features.get(c)
-            if v is None or v == "":
-                row[c] = None                      # -> indeks UNK (0). PERINGATAN: UNK tidak pernah muncul
-                n_missing_cat += 1                 #    saat training, jadi hasilnya kurang bisa diandalkan.
+            if v is None or v == "" or str(v) not in m.prep.vocab[c]:
+                # -> indeks UNK (0), baik karena kosong maupun nilainya tidak dikenal vocab
+                # training (mis. kode wilayah yang tidak pernah muncul saat training model ini).
+                # PERINGATAN: UNK tidak pernah dilatih, jadi hasilnya kurang bisa diandalkan.
+                row[c] = None
+                n_missing_cat += 1
             else:
-                v = str(v)
-                if v not in m.prep.vocab[c]:
-                    raise ValueError(f"Nilai '{v}' tidak dikenal untuk '{c}'.")
-                row[c] = v
+                row[c] = str(v)
 
         df = pd.DataFrame([row], columns=list(num_cols) + list(cat_cols))
         xn, xc = m.prep.transform(df)
@@ -156,6 +156,71 @@ class ModelRegistry:
                                n_filled_by_default=n_default,
                                n_missing_categorical=n_missing_cat,
                                rmse_test=RMSE_TEST.get(mid), rmse_persistence=PERSISTENCE_RMSE)
+
+    # ---------- penjelasan fitur (pendekatan SHAP) ----------
+    def explain(self, mid: str, features: dict, top: int = 8) -> dict[str, dict]:
+        """Kontribusi tiap fitur terhadap prediksi, per target (num/lit).
+
+        Pendekatan: ablasi satu-fitur-pada-satu-waktu dari baseline (numerik -> median,
+        kategorikal -> UNK), lalu kontribusi mentah tiap fitur diskalakan proporsional
+        supaya `base_value + sum(values) == prediction` persis (bukan hanya mendekati),
+        sesuai kontrak di educast-openapi.yaml. ini adalah aproksimasi SHAP yang murah
+        (bukan nilai Shapley eksak), karena model FT-Transformer tidak punya explainer
+        SHAP siap pakai dan dependensi tambahan (shap/captum) ingin dihindari.
+        """
+        m = self.models[mid]
+        num_cols, cat_cols = list(m.ckpt["num_cols"]), list(m.ckpt["cat_cols"])
+        cols = num_cols + cat_cols
+
+        def clean(col: str, v):
+            if col in num_cols:
+                try:
+                    return float(v) if v not in (None, "") else math.nan
+                except (TypeError, ValueError):
+                    return math.nan
+            return str(v) if v not in (None, "") else None
+
+        full_row = {c: clean(c, features.get(c)) for c in cols}
+        baseline_row = {c: (math.nan if c in num_cols else None) for c in cols}
+
+        rows = [baseline_row, full_row]
+        for c in cols:
+            variant = dict(baseline_row)
+            variant[c] = full_row[c]
+            rows.append(variant)
+
+        df = pd.DataFrame(rows, columns=cols)
+        xn, xc = m.prep.transform(df)
+        with torch.inference_mode():
+            out = m.model(torch.from_numpy(xn), torch.from_numpy(xc)).numpy()
+        n_out = 1 if out.ndim == 1 else out.shape[1]
+        mu = np.atleast_1d(np.asarray(m.ckpt["y_mu"], dtype=float))
+        sd = np.atleast_1d(np.asarray(m.ckpt["y_sd"], dtype=float))
+        raw = out.astype(float) * sd + mu if n_out > 1 else out.astype(float) * sd[0] + mu[0]
+
+        names = TARGETS[:n_out]
+        explanations: dict[str, dict] = {}
+        for t_idx, target in enumerate(names):
+            series = raw if n_out == 1 else raw[:, t_idx]
+            base_val = float(series[0])
+            full_val = float(series[1])
+            singles = series[2:]
+            contributions = singles - base_val
+            diff = full_val - base_val
+            total = float(contributions.sum())
+            if abs(total) > 1e-9:
+                scaled = contributions * (diff / total)
+            elif len(contributions):
+                scaled = np.full_like(contributions, diff / len(contributions))
+            else:
+                scaled = contributions
+            items = sorted(
+                ({"feature": c, "value": float(v)} for c, v in zip(cols, scaled)),
+                key=lambda it: abs(it["value"]), reverse=True,
+            )[:top]
+            explanations[target] = {"target": target, "base_value": base_val,
+                                     "prediction": full_val, "items": items}
+        return explanations
 
 
 registry = ModelRegistry()

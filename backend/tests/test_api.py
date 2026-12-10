@@ -28,7 +28,7 @@ def test_health(client):
 
 
 def test_models_lists_fields(client):
-    ms = client.get("/api/v1/models").json()
+    ms = client.get("/api/v1/ml/models").json()
     assert ms[0]["is_default"] is True
     names = {f["name"]: f for f in ms[0]["numeric_fields"]}
     assert names["num_lag1"]["required"]
@@ -38,8 +38,8 @@ def test_models_lists_fields(client):
 
 def test_every_loaded_model_forecasts(client):
     """Setiap model yang termuat (A-E, E_sel) harus bisa menghasilkan forecast dengan fitur wajib saja."""
-    for m in client.get("/api/v1/models").json():
-        r = client.post(f"/api/v1/forecast/{m['id']}", json={"features": minimal_features(m)})
+    for m in client.get("/api/v1/ml/models").json():
+        r = client.post(f"/api/v1/ml/forecast/{m['id']}", json={"features": minimal_features(m)})
         assert r.status_code == 200, (m["id"], r.text)
         body = r.json()
         assert 0 < body["forecast_num"] < 100, m["id"]
@@ -48,7 +48,7 @@ def test_every_loaded_model_forecasts(client):
 
 
 def test_forecast_two_targets(client):
-    r = client.post("/api/v1/forecast/E_gabungan", json={"features": {"num_lag1": 52.0, "lit_lag1": 60.0}})
+    r = client.post("/api/v1/ml/forecast/E_gabungan", json={"features": {"num_lag1": 52.0, "lit_lag1": 60.0}})
     assert r.status_code == 200
     body = r.json()
     assert body["previous_score"] == 52.0 and body["previous"]["lit"] == 60.0
@@ -57,13 +57,13 @@ def test_forecast_two_targets(client):
 
 
 def test_forecast_requires_both_scores(client):
-    assert client.post("/api/v1/forecast/E_gabungan", json={"features": {}}).status_code == 422
-    r = client.post("/api/v1/forecast/E_gabungan", json={"features": {"num_lag1": 52.0}})
+    assert client.post("/api/v1/ml/forecast/E_gabungan", json={"features": {}}).status_code == 422
+    r = client.post("/api/v1/ml/forecast/E_gabungan", json={"features": {"num_lag1": 52.0}})
     assert r.status_code == 422 and "lit_lag1" in r.json()["detail"]
 
 
 def test_forecast_unknown_model(client):
-    assert client.post("/api/v1/forecast/ZZ", json={"features": {"num_lag1": 50}}).status_code == 404
+    assert client.post("/api/v1/ml/forecast/ZZ", json={"features": {"num_lag1": 50}}).status_code == 404
 
 
 # --- UJI REGRESI vs notebook (sangat disarankan) ---
@@ -75,7 +75,7 @@ def test_matches_notebook(client):
     FEATURES = {}           # dict fitur mentah dari notebook
     EXPECTED_NUM = 0.0      # forecast NUM notebook untuk baris yang sama
     EXPECTED_LIT = 0.0      # forecast LIT notebook untuk baris yang sama
-    r = client.post("/api/v1/forecast/E_gabungan", json={"features": FEATURES})
+    r = client.post("/api/v1/ml/forecast/E_gabungan", json={"features": FEATURES})
     p = r.json()["forecast"]
     assert p["num"] == pytest.approx(EXPECTED_NUM, abs=1e-3)
     assert p["lit"] == pytest.approx(EXPECTED_LIT, abs=1e-3)
