@@ -76,6 +76,13 @@ class ForecastRunDetailOut(ForecastRunOut):
 class ShapItem(BaseModel):
     feature: str
     value: float
+    # tambahan untuk tampilan awam (opsional, agar klien lama tetap jalan)
+    label: str | None = None
+    kelompok: str | None = None
+    nilai: str | None = None
+    pembanding: str | None = None
+    posisi: str | None = None
+    dapat_diubah_sekolah: bool | None = None
 
 
 class ShapExplanationOut(BaseModel):
@@ -85,15 +92,66 @@ class ShapExplanationOut(BaseModel):
     items: list[ShapItem]
 
 
+class RecommendationIndicator(BaseModel):
+    kode: str
+    label: str
+    nilai: str | None = None
+    pembanding: str | None = None
+    posisi: str | None = None
+    pengaruh: dict[str, float] = {}
+    arah_belum_pasti: bool = False
+    dapat_diubah_sekolah: bool = True
+
+
+class RecommendationEvidence(BaseModel):
+    nomor: int
+    rujukan: str
+    jenjang: str
+    jenis: str
+    kekuatan: str
+    temuan: str
+
+
 class Recommendation(BaseModel):
-    priority: Literal["tinggi", "sedang"]
+    priority: Literal["tinggi", "sedang", "rendah"]
     title: str
     description: str
+    tema: str | None = None
+    target: list[Literal["lit", "num"]] = []
+    dampak: dict[str, float] = {}
+    indikator: list[RecommendationIndicator] = []
+    bukti: list[RecommendationEvidence] = []
+    catatan: str = ""
+
+
+class RecommendationStrength(BaseModel):
+    title: str
+    description: str
+    tema: str | None = None
+
+
+class RecommendationContext(BaseModel):
+    label: str
+    nilai: str | None = None
+    kalimat: str
+
+
+class MainFactor(BaseModel):
+    kode: str
+    label: str
+    pengaruh: float
+    dapat_diubah_sekolah: bool
+    kalimat: str
 
 
 class RecommendationSet(BaseModel):
     focus_target: Literal["lit", "num"]
+    ringkasan: dict[str, str] = {}
+    faktor_utama: dict[str, list[MainFactor]] = {}
     items: list[Recommendation]
+    kekuatan: list[RecommendationStrength] = []
+    konteks: list[RecommendationContext] = []
+    catatan_umum: str = ""
 
 
 class ForecastSummaryRow(BaseModel):

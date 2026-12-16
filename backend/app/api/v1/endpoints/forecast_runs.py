@@ -18,6 +18,7 @@ from app.schemas.forecast_run import (ForecastResultOut, ForecastRunDetailOut, F
                                       RecommendationSet, SchoolForecastRequest, ShapExplanationOut)
 from app.services import forecast_engine
 from app.services.aggregate import national_year_profile, school_year_profile, yearly_series
+from app.services import katalog
 from app.services.recommendations import build_recommendations
 from app.services.registry import registry
 from app.services.scoring import category_for
@@ -281,10 +282,38 @@ async def get_forecast_shap(run_id: uuid.UUID, result_id: uuid.UUID, top: int = 
     run, model_meta = await _load_run(db, run_id, user)
     shap = registry.explain(model_meta.key, result.feature_row, top=top) if model_meta.key in registry.models \
         else result.shap
+    medians = _medians(model_meta.key)
     return {
-        "lit": ShapExplanationOut(**shap["lit"]),
-        "num": ShapExplanationOut(**shap["num"]),
+        "lit": ShapExplanationOut(**_enrich_shap(shap["lit"], result.feature_row, medians)),
+        "num": ShapExplanationOut(**_enrich_shap(shap["num"], result.feature_row, medians)),
     }
+
+
+def _medians(model_key: str) -> dict | None:
+    """Nilai tengah tiap fitur numerik pada data latih (pembanding angka untuk tampilan awam)."""
+    m = registry.models.get(model_key)
+    if m is None or not hasattr(m.prep, "med"):
+        return None
+    return {k: float(v) for k, v in m.prep.med.to_dict().items()}
+
+
+def _enrich_shap(expl: dict, row: dict, medians: dict | None) -> dict:
+    """Tambahkan label awam, kelompok, nilai, dan posisi terhadap nilai tengah ke tiap item SHAP."""
+    items = []
+    for it in expl["items"]:
+        f = it["feature"]
+        e = katalog.info(f)
+        raw = (row or {}).get(f)
+        tengah = medians.get(f) if medians else None
+        numerik = isinstance(raw, (int, float))
+        items.append({
+            **it, "label": katalog.label(f), "kelompok": katalog.TEMA[e["tema"]]["ringkas"] if e else None,
+            "nilai": katalog.arti_nilai(f, raw),
+            "pembanding": katalog.arti_nilai(f, tengah) if numerik else None,
+            "posisi": katalog.posisi(raw, tengah) if numerik else None,
+            "dapat_diubah_sekolah": bool(e and e["ubah"]),
+        })
+    return {**expl, "items": items}
 
 
 @router.get("/forecasts/{run_id}/results/{result_id}/recommendations", response_model=RecommendationSet)
@@ -292,7 +321,11 @@ async def get_forecast_recommendations(run_id: uuid.UUID, result_id: uuid.UUID,
                                         user: User = Depends(get_current_user),
                                         db: AsyncSession = Depends(get_db)):
     result = await _load_result(db, run_id, result_id, user)
-    return build_recommendations(result)
+    _, model_meta = await _load_run(db, run_id, user)
+    # ambil 40 kontribusi teratas (bukan 8) supaya pengelompokan tema punya cukup bahan
+    explanation = registry.explain(model_meta.key, result.feature_row, top=40) \
+        if model_meta.key in registry.models else None
+    return build_recommendations(result, explanation, _medians(model_meta.key))
 
 
 @router.get("/forecasts/{run_id}/summary", response_model=ForecastSummary)
