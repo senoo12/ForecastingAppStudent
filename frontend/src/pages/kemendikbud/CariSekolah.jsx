@@ -11,6 +11,7 @@ import ErrorState from '../../components/ui/ErrorState.jsx';
 import { fmt, sign } from '../../lib/format.js';
 import { TARGET_LABEL } from '../../lib/category.js';
 import { schoolsApi, metaApi, forecastApi } from '../../services/api.js';
+import SimulationPanel from '../shared/SimulationPanel.jsx';
 
 function useDebounced(value, ms) {
   const [v, setV] = useState(value);
@@ -81,7 +82,7 @@ export default function CariSekolah() {
   );
 }
 
-const TABS = [['ringkasan', 'Ringkasan'], ['prediksi', 'Detail Prediksi'], ['tren', 'Tren Historis'], ['faktor', 'Faktor Dominan'], ['rekom', 'Rekomendasi']];
+const TABS = [['ringkasan', 'Ringkasan'], ['prediksi', 'Detail Prediksi'], ['tren', 'Tren Historis'], ['faktor', 'Faktor Dominan'], ['rekom', 'Rekomendasi'], ['simulasi', 'Simulasi Skenario']];
 
 function SchoolDetail({ id }) {
   const [tab, setTab] = useState('ringkasan');
@@ -113,7 +114,7 @@ function SchoolDetail({ id }) {
   if (detail.error) return <ErrorState message={detail.error} />;
   const s = detail.data;
 
-  const needsForecast = (tabKey) => !fc && ['prediksi', 'faktor', 'rekom'].includes(tabKey);
+  const needsForecast = (tabKey) => !fc && ['prediksi', 'faktor', 'rekom', 'simulasi'].includes(tabKey);
 
   return (
     <div className="card stack">
@@ -170,6 +171,8 @@ function SchoolDetail({ id }) {
             ))}
           </div>
         )
+      ) : tab === 'simulasi' ? (
+        <SimulationPanel runId={fc.run_id} result={fc} />
       ) : (
         rekom.error ? <ErrorState message={rekom.error} /> : !rekom.data ? null : (
           <div className="stack">

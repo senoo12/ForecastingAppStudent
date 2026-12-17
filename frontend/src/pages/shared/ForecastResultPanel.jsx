@@ -8,8 +8,9 @@ import Icon from '../../components/Icon.jsx';
 import { fmt, sign } from '../../lib/format.js';
 import { TARGET_LABEL } from '../../lib/category.js';
 import { forecastApi } from '../../services/api.js';
+import SimulationPanel from './SimulationPanel.jsx';
 
-const TABS = [['hasil', 'Hasil forecast'], ['shap', 'Faktor yang memengaruhi'], ['rekom', 'Rekomendasi']];
+const TABS = [['hasil', 'Hasil forecast'], ['shap', 'Faktor yang memengaruhi'], ['rekom', 'Rekomendasi'], ['simulasi', 'Simulasi skenario']];
 const PRIORITY = { tinggi: ['hi', 'Prioritas Tinggi'], sedang: ['md', 'Prioritas Sedang'], rendah: ['or', 'Prioritas Rendah'] };
 const KEKUATAN_CLS = { sedang: 'md', 'lemah-sedang': 'or', lemah: 'or', 'sangat lemah': 'hi' };
 
@@ -117,15 +118,20 @@ export default function ForecastResultPanel({ runId, result }) {
   const [rekom, setRekom] = useState({ data: null, loading: false, error: null });
 
   useEffect(() => {
-    if (tab === 'shap' && !shap.data && !shap.loading) {
+    setShap({ data: null, loading: false, error: null });
+    setRekom({ data: null, loading: false, error: null });
+  }, [runId, result.id]);
+
+  useEffect(() => {
+    if (tab === 'shap' && !shap.data && !shap.loading && !shap.error) {
       setShap(s => ({ ...s, loading: true }));
       forecastApi.shap(runId, result.id).then(data => setShap({ data, loading: false, error: null })).catch(e => setShap({ data: null, loading: false, error: e.message }));
     }
-    if (tab === 'rekom' && !rekom.data && !rekom.loading) {
+    if (tab === 'rekom' && !rekom.data && !rekom.loading && !rekom.error) {
       setRekom(s => ({ ...s, loading: true }));
       forecastApi.recommendations(runId, result.id).then(data => setRekom({ data, loading: false, error: null })).catch(e => setRekom({ data: null, loading: false, error: e.message }));
     }
-  }, [tab, runId, result.id]);
+  }, [tab, runId, result.id, shap.data, shap.loading, shap.error, rekom.data, rekom.loading, rekom.error]);
 
   return (
     <div className="card stack">
@@ -171,6 +177,10 @@ export default function ForecastResultPanel({ runId, result }) {
 
       {tab === 'rekom' && (
         rekom.error ? <ErrorState message={rekom.error} /> : !rekom.data ? null : <Rekomendasi data={rekom.data} />
+      )}
+
+      {tab === 'simulasi' && (
+        <SimulationPanel runId={runId} result={result} />
       )}
     </div>
   );

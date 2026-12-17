@@ -67,6 +67,8 @@ export const forecastApi = {
   result: (runId, resultId) => get(`/forecasts/${runId}/results/${resultId}`),
   shap: (runId, resultId, top) => get(`/forecasts/${runId}/results/${resultId}/shap`, { params: top ? { top } : undefined }),
   recommendations: (runId, resultId) => get(`/forecasts/${runId}/results/${resultId}/recommendations`),
+  simulationOptions: (runId, resultId) => get(`/forecasts/${runId}/results/${resultId}/simulation-options`),
+  simulate: (runId, resultId, overrides) => post(`/forecasts/${runId}/results/${resultId}/simulate`, { overrides }),
   summary: runId => get(`/forecasts/${runId}/summary`),
   previewTrend: (scope, schoolIds) => get('/forecasts/preview-trend', { params: { scope, school_ids: schoolIds } }),
 };

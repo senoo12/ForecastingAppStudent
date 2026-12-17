@@ -15,7 +15,8 @@ from app.models.user import User
 from app.schemas.common import YearPoint, paginate
 from app.schemas.forecast_run import (ForecastResultOut, ForecastRunDetailOut, ForecastRunOut,
                                       ForecastSummary, KemenForecastRequest, PreviewTrendResponse,
-                                      RecommendationSet, SchoolForecastRequest, ShapExplanationOut)
+                                      RecommendationSet, SchoolForecastRequest, ShapExplanationOut,
+                                      SimulationOptionsOut, SimulationRequest, SimulationResultOut)
 from app.services import forecast_engine
 from app.services.aggregate import national_year_profile, school_year_profile, yearly_series
 from app.services import katalog
@@ -23,6 +24,7 @@ from app.services.recommendations import build_recommendations
 from app.services.registry import registry
 from app.services.scoring import category_for
 from app.services.serialize import forecast_result_out, forecast_run_detail_out, forecast_run_out, is_stale
+from app.services.simulation import build_simulation_options, run_simulation
 
 router = APIRouter(tags=["Forecast"])
 
@@ -326,6 +328,31 @@ async def get_forecast_recommendations(run_id: uuid.UUID, result_id: uuid.UUID,
     explanation = registry.explain(model_meta.key, result.feature_row, top=40) \
         if model_meta.key in registry.models else None
     return build_recommendations(result, explanation, _medians(model_meta.key))
+
+
+@router.get("/forecasts/{run_id}/results/{result_id}/simulation-options", response_model=SimulationOptionsOut)
+async def get_simulation_options(
+    run_id: uuid.UUID,
+    result_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await _load_result(db, run_id, result_id, user)
+    _, model_meta = await _load_run(db, run_id, user)
+    return build_simulation_options(result, model_meta)
+
+
+@router.post("/forecasts/{run_id}/results/{result_id}/simulate", response_model=SimulationResultOut)
+async def simulate_forecast_result(
+    run_id: uuid.UUID,
+    result_id: uuid.UUID,
+    payload: SimulationRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await _load_result(db, run_id, result_id, user)
+    _, model_meta = await _load_run(db, run_id, user)
+    return run_simulation(result, model_meta, payload.overrides)
 
 
 @router.get("/forecasts/{run_id}/summary", response_model=ForecastSummary)

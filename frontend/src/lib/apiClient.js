@@ -2,7 +2,14 @@ import axios from 'axios';
 import { getAuth, clearSession, berandaOf } from './auth.js';
 import { toast } from './toast.js';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+function normalizeBaseUrl(raw) {
+  const val = (raw || '').trim().replace(/\/+$/, '');
+  if (!val) return 'http://localhost:8000/api/v1';
+  if (/^https?:\/\//i.test(val) || val.startsWith('/')) return val;
+  return `http://${val}`;
+}
+
+export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 export const api = axios.create({ baseURL: API_BASE_URL, timeout: 30000 });
 

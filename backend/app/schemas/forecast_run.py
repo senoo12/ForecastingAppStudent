@@ -188,3 +188,82 @@ class PreviewTrendResponse(BaseModel):
     scope: Literal["national", "schools"]
     school_count: int
     series: list[PreviewTrendSeriesItem]
+
+
+class SimulationSnapshot(BaseModel):
+    lit: TargetPrediction
+    num: TargetPrediction
+    overall_category: str
+    trend: Literal["naik", "turun"]
+    focus_target: Literal["lit", "num"]
+
+
+class SimulationFeatureOption(BaseModel):
+    feature: str
+    kode: str
+    label: str
+    arti: str
+    tema: str
+    tema_label: str
+    arah: str
+    kind: Literal["numeric", "categorical"]
+    current: float | str | None = None
+    is_imputed: bool = False
+    median: float | None = None
+    p05: float | None = None
+    p75: float | None = None
+    p95: float | None = None
+    min: float | None = None
+    max: float | None = None
+    data_min: float | None = None
+    data_max: float | None = None
+    max_note: str | None = None
+    range_note: str | None = None
+    step: float | None = None
+    options: list[str] = []
+    shap_lit: float = 0.0
+    shap_num: float = 0.0
+
+
+class SimulationPreset(BaseModel):
+    id: str
+    label: str
+    description: str
+    overrides: dict[str, float | str]
+
+
+class SimulationOptionsOut(BaseModel):
+    supported: bool
+    unsupported_reason: str | None = None
+    model_key: str
+    model_name: str
+    baseline: SimulationSnapshot
+    features: list[SimulationFeatureOption] = []
+    presets: list[SimulationPreset] = []
+    catatan: str = ""
+
+
+class SimulationRequest(BaseModel):
+    overrides: dict[str, float | int | str] = {}
+
+
+class SimulationDiff(BaseModel):
+    lit: float
+    num: float
+    lit_category_changed: bool
+    num_category_changed: bool
+
+
+class SimulationAppliedChange(BaseModel):
+    feature: str
+    label: str
+    before: float | str | None = None
+    after: float | str
+
+
+class SimulationResultOut(BaseModel):
+    baseline: SimulationSnapshot
+    simulated: SimulationSnapshot
+    diff: SimulationDiff
+    applied_changes: list[SimulationAppliedChange] = []
+    catatan: str = ""
