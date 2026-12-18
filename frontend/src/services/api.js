@@ -78,4 +78,5 @@ export const analyticsApi = {
   distribution: (target, year, provinceId) => get('/analytics/distribution', { params: { target, year, province_id: provinceId } }),
   provinces: (target, year, limit) => get('/analytics/provinces', { params: { target, year, limit } }),
   province: (id, target, year) => get(`/analytics/provinces/${id}`, { params: { target, year } }),
+  recommendations: params => get('/analytics/recommendations', { params }),
 };

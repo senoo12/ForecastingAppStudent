@@ -11,8 +11,9 @@ from app.models.forecast_model import ForecastModelMeta
 from app.models.school import Province, School
 from app.models.student import StudentRecord
 from app.models.user import User
-from app.schemas.analytics import Distribution, Overview, ProvinceScore
+from app.schemas.analytics import Distribution, NationalRecommendationOut, Overview, ProvinceScore
 from app.services import forecast_engine
+from app.services.recommendations import build_national_recommendations
 from app.services.registry import registry
 from app.services.scoring import category_for
 
@@ -243,3 +244,43 @@ async def province_score_detail(
     results, schools = await _latest_results(db, year, province_id=province_id)
     resolved_year = year or (results[0].target_year if results else None)
     return _province_score(results, schools, target, resolved_year, province)
+
+
+@router.get("/analytics/recommendations", response_model=NationalRecommendationOut)
+@ttl_cache(seconds=60, key_params=("target", "province_id", "jenjang", "year"))
+async def national_recommendations(
+    target: str = Query(default="all", pattern="^(all|lit|num)$"),
+    province_id: int | None = Query(default=None),
+    jenjang: str | None = Query(default=None),
+    year: int | None = Query(default=None),
+    _: User = Depends(require_role("kemendikbud")),
+    db: AsyncSession = Depends(get_db),
+):
+    province_name = None
+    if province_id is not None:
+        province = await db.get(Province, province_id)
+        if province is None:
+            raise not_found()
+        province_name = province.name
+
+    await _ensure_forecasts(db, province_id)
+    results, schools = await _latest_results(db, year, province_id=province_id)
+
+    provinces = (await db.execute(select(Province))).scalars().all()
+    prov_by_id = {p.id: p.name for p in provinces}
+
+    jenjang_norm = jenjang.strip().lower() if jenjang and jenjang.strip() else None
+    pairs = []
+    for res, school in zip(results, schools):
+        if jenjang_norm and (school.jenjang or "").strip().lower() != jenjang_norm:
+            continue
+        pairs.append((res, school, prov_by_id.get(school.province_id)))
+
+    resolved_year = year or (pairs[0][0].target_year if pairs else (results[0].target_year if results else None))
+    return build_national_recommendations(
+        pairs,
+        target=target,
+        year=resolved_year,
+        province_name=province_name,
+        jenjang=jenjang_norm,
+    )

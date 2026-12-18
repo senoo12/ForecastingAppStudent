@@ -12,6 +12,22 @@ Berbeda dari versi sebelumnya (templat tetap + tiga nama kolom mentah), mesin in
 Semua ambang ada di konstanta di bawah supaya mudah disetel dan dibahas dengan dosen.
 """
 from app.services import katalog
+from app.services.scoring import category_for
+
+_CAT_RANK = {
+    "perlu_perhatian": 0,
+    "kurang": 1,
+    "sedang": 2,
+    "baik": 3,
+    "sangat_baik": 4,
+}
+_CAT_LABEL = {
+    "perlu_perhatian": "Perlu Perhatian",
+    "kurang": "Kurang",
+    "sedang": "Sedang",
+    "baik": "Baik",
+    "sangat_baik": "Sangat Baik",
+}
 
 _TARGET_LABEL = {"lit": "literasi", "num": "numerasi"}
 
@@ -276,5 +292,392 @@ def build_recommendations(result, explanation: dict | None = None, medians: dict
         "items": items,
         "kekuatan": kekuatan,
         "konteks": konteks,
+        "catatan_umum": CATATAN_UMUM,
+    }
+
+
+def _scope_label(province_name: str | None, jenjang: str | None) -> str:
+    parts = []
+    if jenjang:
+        parts.append(f"Jenjang {jenjang.upper()}")
+    if province_name:
+        parts.append(f"Provinsi {province_name}")
+    return " · ".join(parts) if parts else "Nasional"
+
+
+def build_national_recommendations(
+    pairs: list[tuple],
+    target: str = "all",
+    year: int | None = None,
+    province_name: str | None = None,
+    jenjang: str | None = None,
+) -> dict:
+    """Agregasi rekomendasi prioritas, faktor dominan (SHAP), dan praktik baik dari hasil
+    forecast sekolah-sekolah di database untuk halaman Rekomendasi Kemendikbud.
+
+    `pairs`: list of `(ForecastResult, School, province_name)`.
+    `target`: 'all' (lit + num), 'lit', atau 'num'.
+    """
+    active_targets = ("lit", "num") if target == "all" else (target,)
+    n_schools = len(pairs)
+    resolved_year = year or (pairs[0][0].target_year if pairs else None)
+    scope = _scope_label(province_name, jenjang)
+
+    if n_schools == 0:
+        return {
+            "target": target,
+            "year": resolved_year,
+            "scope_label": scope,
+            "summary": {
+                "school_count": 0,
+                "attention_count": 0,
+                "attention_percent": 0.0,
+                "declining_count": 0,
+                "declining_percent": 0.0,
+                "upgraded_count": 0,
+                "avg_lit": None,
+                "avg_num": None,
+                "focus_target": "lit" if target != "num" else "num",
+            },
+            "priorities": [],
+            "factors": [],
+            "best_practices": [],
+            "catatan_umum": CATATAN_UMUM,
+        }
+
+    attention_count = 0
+    declining_count = 0
+    upgraded_count = 0
+    sum_lit = 0.0
+    sum_num = 0.0
+
+    # Agregasi per tema untuk Rekomendasi Prioritas
+    theme_drag = {
+        tema: {
+            "lit": 0.0,
+            "num": 0.0,
+            "schools": set(),
+            "indicators": {},  # kode -> {kode, label, total_drag, schools: set, dapat_diubah}
+        }
+        for tema in _TEMA_AKSI
+    }
+
+    # Agregasi per faktor untuk tab Faktor yang Memengaruhi
+    factor_agg: dict[str, dict] = {}
+    grand_abs = 0.0
+
+    # Kandidat Praktik Baik
+    practice_candidates: list[dict] = []
+
+    for idx, (res, school, prov_name) in enumerate(pairs):
+        sid = str(getattr(school, "id", idx))
+        lit_last = float(res.lit_last)
+        lit_pred = float(res.lit_predicted)
+        num_last = float(res.num_last)
+        num_pred = float(res.num_predicted)
+        sum_lit += lit_pred
+        sum_num += num_pred
+
+        lit_last_cat = category_for(lit_last)
+        num_last_cat = category_for(num_last)
+        lit_pred_cat = res.lit_category or category_for(lit_pred)
+        num_pred_cat = res.num_category or category_for(num_pred)
+
+        # Hitung kategori perhatian, tren turun, dan naik kategori sesuai target aktif
+        if target == "lit":
+            needs_attn = lit_pred_cat in ("kurang", "perlu_perhatian")
+            is_declining = lit_pred < lit_last
+            lit_up = _CAT_RANK.get(lit_pred_cat, 0) > _CAT_RANK.get(lit_last_cat, 0)
+            num_up = False
+        elif target == "num":
+            needs_attn = num_pred_cat in ("kurang", "perlu_perhatian")
+            is_declining = num_pred < num_last
+            lit_up = False
+            num_up = _CAT_RANK.get(num_pred_cat, 0) > _CAT_RANK.get(num_last_cat, 0)
+        else:
+            needs_attn = (
+                lit_pred_cat in ("kurang", "perlu_perhatian")
+                or num_pred_cat in ("kurang", "perlu_perhatian")
+            )
+            is_declining = (lit_pred + num_pred) < (lit_last + num_last)
+            lit_up = _CAT_RANK.get(lit_pred_cat, 0) > _CAT_RANK.get(lit_last_cat, 0)
+            num_up = _CAT_RANK.get(num_pred_cat, 0) > _CAT_RANK.get(num_last_cat, 0)
+
+        if needs_attn:
+            attention_count += 1
+        if is_declining:
+            declining_count += 1
+        is_upgraded = lit_up or num_up
+        if is_upgraded:
+            upgraded_count += 1
+
+        # Baca SHAP tersimpan per target aktif
+        shap_dict = res.shap or {}
+        school_theme_drag = {tema: 0.0 for tema in _TEMA_AKSI}
+        school_strengths: dict[str, dict] = {}
+
+        for t in active_targets:
+            items = (shap_dict.get(t) or {}).get("items", [])
+            for it in items:
+                feat = it.get("feature")
+                if not feat:
+                    continue
+                e = katalog.info(feat)
+                if e is None:
+                    continue
+                val = float(it.get("value", 0.0))
+                abs_v = abs(val)
+                kode = katalog.kunci(feat).upper()
+                label = katalog.label(feat)
+                tema = e["tema"]
+
+                # 1. Agregasi faktor dominan global (termasuk skor_lalu & konteks)
+                grand_abs += abs_v
+                fa = factor_agg.setdefault(
+                    kode,
+                    {
+                        "kode": kode,
+                        "label": label,
+                        "tema": tema,
+                        "tema_label": katalog.TEMA.get(tema, {}).get("ringkas", tema),
+                        "dapat_diubah_sekolah": bool(e["ubah"]),
+                        "total_abs": 0.0,
+                        "sum_signed": 0.0,
+                        "neg_schools": set(),
+                        "pos_schools": set(),
+                    },
+                )
+                fa["total_abs"] += abs_v
+                fa["sum_signed"] += val
+                if val < -0.05:
+                    fa["neg_schools"].add(sid)
+                elif val > 0.05:
+                    fa["pos_schools"].add(sid)
+
+                # 2. Agregasi tema penahan skor untuk Rekomendasi Prioritas
+                if tema in theme_drag and val < -0.05:
+                    kompensasi = tema == "sosek" and kode in ("SES_SISWA", "SES_SEKOLAH")
+                    if e["ubah"] or kompensasi:
+                        theme_drag[tema][t] += abs_v
+                        school_theme_drag[tema] += abs_v
+                        ind = theme_drag[tema]["indicators"].setdefault(
+                            kode,
+                            {
+                                "kode": kode,
+                                "label": label,
+                                "total_drag": 0.0,
+                                "schools": set(),
+                                "dapat_diubah_sekolah": bool(e["ubah"]),
+                            },
+                        )
+                        ind["total_drag"] += abs_v
+                        ind["schools"].add(sid)
+
+                # 3. Kumpulkan kekuatan positif sekolah untuk Praktik Baik
+                if e["ubah"] and val > 0.05:
+                    st = school_strengths.setdefault(kode, {"label": label, "value": 0.0})
+                    st["value"] += val
+
+        for tema, d_sum in school_theme_drag.items():
+            if d_sum >= MIN_DRAG:
+                theme_drag[tema]["schools"].add(sid)
+
+        # Catat kandidat Praktik Baik (naik kategori atau tren naik positif)
+        lit_delta = lit_pred - lit_last
+        num_delta = num_pred - num_last
+        if target == "lit":
+            score_delta = lit_delta
+            score_pred = lit_pred
+        elif target == "num":
+            score_delta = num_delta
+            score_pred = num_pred
+        else:
+            score_delta = (lit_delta + num_delta) / 2.0
+            score_pred = (lit_pred + num_pred) / 2.0
+
+        if is_upgraded or score_delta > 0.5:
+            top_st = sorted(school_strengths.values(), key=lambda x: x["value"], reverse=True)[:3]
+            if lit_up and num_up:
+                up_label = f"Literasi & Numerasi naik kategori (+{_p(score_delta)} poin)"
+            elif lit_up:
+                up_label = f"Literasi: {_CAT_LABEL[lit_last_cat]} → {_CAT_LABEL[lit_pred_cat]}"
+            elif num_up:
+                up_label = f"Numerasi: {_CAT_LABEL[num_last_cat]} → {_CAT_LABEL[num_pred_cat]}"
+            else:
+                up_label = f"Diprediksi naik +{_p(score_delta)} poin"
+
+            practice_candidates.append({
+                "school_id": sid,
+                "npsn": getattr(school, "npsn", None),
+                "school_name": getattr(school, "name", res.label),
+                "province_name": prov_name,
+                "jenjang": getattr(school, "jenjang", None),
+                "region": getattr(school, "region", None),
+                "last_year": int(res.last_year),
+                "target_year": int(res.target_year),
+                "lit_last": round(lit_last, 2),
+                "lit_predicted": round(lit_pred, 2),
+                "lit_delta": round(lit_delta, 2),
+                "lit_last_category": lit_last_cat,
+                "lit_predicted_category": lit_pred_cat,
+                "num_last": round(num_last, 2),
+                "num_predicted": round(num_pred, 2),
+                "num_delta": round(num_delta, 2),
+                "num_last_category": num_last_cat,
+                "num_predicted_category": num_pred_cat,
+                "upgraded": is_upgraded,
+                "upgrade_label": up_label,
+                "strengths": [
+                    f"{s['label']} (+{_p(s['value'])} poin)" for s in top_st
+                ],
+                "_sort_key": (1 if is_upgraded else 0, score_delta, score_pred),
+            })
+
+    # ---- Susun daftar Rekomendasi Prioritas ----
+    total_all_theme_drag = sum(td["lit"] + td["num"] for td in theme_drag.values()) or 1e-9
+    priorities = []
+    for tema, td in theme_drag.items():
+        affected_n = len(td["schools"])
+        total_d = td["lit"] + td["num"]
+        if affected_n == 0 or total_d < MIN_DRAG:
+            continue
+        share = total_d / total_all_theme_drag
+        affected_pct = round(affected_n / n_schools * 100, 1)
+        avg_lit = round(td["lit"] / affected_n, 2) if "lit" in active_targets else 0.0
+        avg_num = round(td["num"] / affected_n, 2) if "num" in active_targets else 0.0
+
+        prioritas = (
+            "tinggi" if (share >= 0.25 or affected_pct >= 35.0)
+            else "sedang" if (share >= 0.12 or affected_pct >= 15.0)
+            else "rendah"
+        )
+
+        top_inds = sorted(
+            td["indicators"].values(),
+            key=lambda x: x["total_drag"],
+            reverse=True,
+        )[:4]
+        indikator_out = [
+            {
+                "kode": x["kode"],
+                "label": x["label"],
+                "affected_schools": len(x["schools"]),
+                "affected_percent": round(len(x["schools"]) / n_schools * 100, 1),
+                "avg_drag": round(x["total_drag"] / max(len(x["schools"]), 1), 2),
+                "dapat_diubah_sekolah": x["dapat_diubah_sekolah"],
+            }
+            for x in top_inds
+        ]
+
+        sisi = []
+        if "lit" in active_targets and avg_lit >= MIN_DRAG:
+            sisi.append(f"literasi sekitar {_p(avg_lit)} poin")
+        if "num" in active_targets and avg_num >= MIN_DRAG:
+            sisi.append(f"numerasi sekitar {_p(avg_num)} poin")
+
+        desc = (
+            f"Menahan prediksi pada {affected_n} dari {n_schools} sekolah ({_p(affected_pct)}%) "
+            f"di cakupan {scope}"
+        )
+        if sisi:
+            desc += f", dengan rata-rata dampak {' dan '.join(sisi)} pada sekolah terdampak"
+        desc += "."
+        if top_inds:
+            desc += " Indikator pendorong utama: " + ", ".join(x["label"] for x in top_inds[:3]) + "."
+        if tema == "sosek":
+            desc += " Latar belakang ini tidak diubah langsung oleh sekolah, tetapi dapat dikompensasi lewat program dukungan belajar."
+
+        bukti = _bukti(tema)
+        if bukti:
+            terkuat = max(bukti, key=lambda b: _KEKUATAN_RANK.get(b["kekuatan"], 0))["kekuatan"]
+            catatan = (
+                f"Dasar bukti: {terkuat}. Hati-hati: studi pendukung berbeda jenjang atau jenis bukti, "
+                "lihat rincian di bawah. Studi menunjukkan keterkaitan, bukan sebab-akibat."
+            )
+        else:
+            catatan = (
+                "Belum ada studi pada paper yang dikaji yang menguji hal ini langsung. "
+                "Anggap sebagai bahan diskusi, bukan saran berbasis bukti."
+            )
+
+        priorities.append({
+            "tema": tema,
+            "title": katalog.TEMA[tema]["judul"],
+            "ringkas": katalog.TEMA[tema]["ringkas"],
+            "priority": prioritas,
+            "affected_schools": affected_n,
+            "affected_percent": affected_pct,
+            "avg_drag_lit": avg_lit,
+            "avg_drag_num": avg_num,
+            "share_percent": round(share * 100, 1),
+            "description": desc,
+            "indikator": indikator_out,
+            "bukti": bukti,
+            "catatan": catatan,
+            "_sort_key": (total_d, affected_n),
+        })
+
+    priorities.sort(key=lambda x: x["_sort_key"], reverse=True)
+    for p in priorities:
+        p.pop("_sort_key", None)
+
+    # ---- Susun daftar Faktor yang Memengaruhi ----
+    denom = grand_abs or 1e-9
+    sorted_factors = sorted(factor_agg.values(), key=lambda x: x["total_abs"], reverse=True)[:10]
+    factors = []
+    for fa in sorted_factors:
+        neg_n = len(fa["neg_schools"])
+        pos_n = len(fa["pos_schools"])
+        if neg_n > pos_n * 1.3:
+            arah = "menahan"
+        elif pos_n > neg_n * 1.3:
+            arah = "menopang"
+        else:
+            arah = "campuran"
+        factors.append({
+            "kode": fa["kode"],
+            "label": fa["label"],
+            "tema": fa["tema"],
+            "tema_label": fa["tema_label"],
+            "dapat_diubah_sekolah": fa["dapat_diubah_sekolah"],
+            "share_percent": round(fa["total_abs"] / denom * 100, 1),
+            "avg_abs_impact": round(fa["total_abs"] / (n_schools * len(active_targets)), 2),
+            "neg_schools": neg_n,
+            "pos_schools": pos_n,
+            "arah_dominan": arah,
+        })
+
+    # ---- Susun daftar Praktik Baik ----
+    practice_candidates.sort(key=lambda x: x["_sort_key"], reverse=True)
+    best_practices = []
+    for pc in practice_candidates[:8]:
+        pc.pop("_sort_key", None)
+        best_practices.append(pc)
+
+    avg_lit_all = round(sum_lit / n_schools, 2)
+    avg_num_all = round(sum_num / n_schools, 2)
+    focus = (
+        target if target in ("lit", "num")
+        else ("lit" if avg_lit_all <= avg_num_all else "num")
+    )
+
+    return {
+        "target": target,
+        "year": resolved_year,
+        "scope_label": scope,
+        "summary": {
+            "school_count": n_schools,
+            "attention_count": attention_count,
+            "attention_percent": round(attention_count / n_schools * 100, 1),
+            "declining_count": declining_count,
+            "declining_percent": round(declining_count / n_schools * 100, 1),
+            "upgraded_count": upgraded_count,
+            "avg_lit": avg_lit_all,
+            "avg_num": avg_num_all,
+            "focus_target": focus,
+        },
+        "priorities": priorities,
+        "factors": factors,
+        "best_practices": best_practices,
         "catatan_umum": CATATAN_UMUM,
     }

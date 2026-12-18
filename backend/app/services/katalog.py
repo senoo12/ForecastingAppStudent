@@ -108,9 +108,26 @@ def _e(label, arti, tema, ubah=True, arah="naik"):
 
 
 K = {
-    # ---- skor tahun lalu ----
+    # ---- pengenal & waktu (kolom wajib data siswa) ----
+    "kd_siswa": _e("Kode unik siswa", "Pengenal unik untuk setiap siswa dalam berkas data.", "konteks", False, "konteks"),
+    "kd_sekolah": _e("Kode sekolah (NPSN)", "Nomor Pokok Sekolah Nasional (8 digit) sebagai pengenal satuan pendidikan.", "konteks", False, "konteks"),
+    "tahun": _e("Tahun data", "Tahun pelaksanaan Asesmen Nasional / Rapor Pendidikan (4 digit).", "konteks", False, "konteks"),
+
+    # ---- skor tahun lalu & sub-kompetensi ----
     "num": _e("Capaian numerasi tahun lalu", "Skor numerasi sekolah pada tahun data terakhir. Di model berperan sebagai pembanding capaian; secara makna, makin tinggi makin baik.", "skor_lalu", False, "konteks"),
     "lit": _e("Capaian literasi tahun lalu", "Skor literasi sekolah pada tahun data terakhir. Di model berperan sebagai pembanding capaian; secara makna, makin tinggi makin baik.", "skor_lalu", False, "konteks"),
+    "num_alj": _e("Numerasi: domain Aljabar", "Kemampuan siswa menggunakan konsep dan prosedur aljabar untuk menyelesaikan masalah sehari-hari.", "konteks", False, "konteks"),
+    "num_geo": _e("Numerasi: domain Geometri", "Kemampuan siswa menggunakan konsep geometri dan pengukuran dalam masalah sehari-hari.", "konteks", False, "konteks"),
+    "num_bil": _e("Numerasi: domain Bilangan", "Kemampuan siswa menggunakan konsep dan operasi bilangan dalam masalah sehari-hari.", "konteks", False, "konteks"),
+    "num_dat": _e("Numerasi: domain Data & Ketidakpastian", "Kemampuan siswa memahami data, grafik, dan peluang dalam masalah sehari-hari.", "konteks", False, "konteks"),
+    "num_l1": _e("Numerasi: level Mengetahui (L1)", "Kemampuan siswa memahami fakta, proses, konsep, dan prosedur matematika.", "konteks", False, "konteks"),
+    "num_l2": _e("Numerasi: level Menerapkan (L2)", "Kemampuan siswa menerapkan pengetahuan matematika pada konteks situasi nyata.", "konteks", False, "konteks"),
+    "num_l3": _e("Numerasi: level Menalar (L3)", "Kemampuan siswa menganalisis data, menyimpulkan, dan memecahkan situasi baru yang kompleks.", "konteks", False, "konteks"),
+    "lit_inf": _e("Literasi: membaca teks informasi", "Kemampuan siswa memahami, menggunakan, merefleksi, dan mengevaluasi teks non-fiksi.", "konteks", False, "konteks"),
+    "lit_sas": _e("Literasi: membaca teks sastra", "Kemampuan siswa memahami, menggunakan, merefleksi, dan mengevaluasi teks fiksi/sastra.", "konteks", False, "konteks"),
+    "lit_l1": _e("Literasi: menemukan isi teks (L1)", "Kemampuan siswa mengakses, menemukan, dan mengidentifikasi informasi eksplisit dalam teks.", "konteks", False, "konteks"),
+    "lit_l2": _e("Literasi: memahami & menginterpretasi teks (L2)", "Kemampuan siswa membandingkan, menyimpulkan, dan menggabungkan ide dalam teks.", "konteks", False, "konteks"),
+    "lit_l3": _e("Literasi: mengevaluasi & merefleksi teks (L3)", "Kemampuan siswa menganalisis, memprediksi, dan menilai konten serta bahasa dalam teks.", "konteks", False, "konteks"),
 
     # ---- Domain A: identitas & wilayah (konteks, tidak diubah sekolah) ----
     "jenis_sek": _e("Jenis sekolah (SMA, SMK, MA, dst.)", "Identitas satuan pendidikan.", "konteks", False, "konteks"),
@@ -218,6 +235,28 @@ K = {
     "spab_1": _e("Pemahaman risiko bencana", "Pemahaman dan sikap terhadap risiko bencana.", "konteks", False, "konteks"),
     "spab_2": _e("Manajemen penanggulangan bencana sekolah", "Kesiapan sekolah mengelola bencana dan menjaga kesinambungan belajar.", "konteks", True, "naik"),
     "spab_3": _e("Sarana keselamatan bencana", "Ketersediaan sarana dan prasarana keselamatan bencana.", "konteks", True, "naik"),
+    "aakn": _e("Keterhubungan dengan alam", "Perasaan siswa bahwa diri adalah bagian dari alam dan peduli saat melihat kerusakan alam.", "konteks", False, "konteks"),
+    "aamn": _e("Minat pelestarian alam", "Ketertarikan siswa mempelajari isu lingkungan alam dan cara pelestariannya.", "konteks", False, "konteks"),
+    "aapr": _e("Partisipasi pelestarian alam", "Keterlibatan siswa dalam aktivitas menjaga lingkungan seperti hemat energi dan daur ulang.", "konteks", False, "konteks"),
+    "abkr": _e("Kontribusi isu komunitas sekolah", "Keterlibatan siswa menyelesaikan masalah sosial, keadilan, dan kebersamaan di sekolah.", "konteks", False, "konteks"),
+    "abmk": _e("Kepedulian pada komunitas sekolah", "Minat siswa menjalankan kehidupan sekolah yang demokratis, adil, dan sejahtera.", "konteks", False, "konteks"),
+    "amka": _e("Sikap siswa pada kesetaraan agama", "Dukungan siswa atas kesetaraan hak antara kelompok agama mayoritas dan minoritas.", "konteks", False, "konteks"),
+    "amkb": _e("Sikap siswa pada kesetaraan budaya", "Dukungan siswa atas kesetaraan hak antara kelompok budaya mayoritas dan minoritas.", "konteks", False, "konteks"),
+    "amkg": _e("Sikap siswa pada kesetaraan gender", "Dukungan siswa atas kesetaraan hak dan peran laki-laki dan perempuan.", "konteks", False, "konteks"),
+    "amta": _e("Toleransi agama siswa", "Penerimaan dan penghargaan siswa terhadap keragaman agama.", "konteks", False, "konteks"),
+    "amtb": _e("Toleransi budaya siswa", "Penerimaan dan penghargaan siswa terhadap keragaman budaya.", "konteks", False, "konteks"),
+    "grkp": _e("Kepedulian isu sosial & lingkungan", "Kepedulian siswa terhadap penyelesaian masalah sosial dan lingkungan sekitar.", "konteks", False, "konteks"),
+    "grpb": _e("Berbagi fasilitas bersama", "Sikap siswa rela berbagi dan menjaga fasilitas umum bersama.", "konteks", False, "konteks"),
+    "grpr": _e("Partisipasi aktivitas sosial", "Peran aktif siswa dalam kegiatan bersama memperbaiki lingkungan sosial dan fisik.", "konteks", False, "konteks"),
+    "kgki": _e("Kepedulian isu global", "Kesadaran siswa berkontribusi pada permasalahan yang berdampak luas secara global.", "konteks", False, "konteks"),
+    "kgmb": _e("Minat pada budaya dunia", "Ketertarikan siswa mempelajari keragaman budaya, tradisi, dan gaya hidup berbagai negara.", "konteks", False, "konteks"),
+    "kmpe": _e("Pengelolaan emosi & pengendalian diri", "Kemampuan siswa mengelola emosi dan motivasi untuk menuntaskan tugas dengan baik.", "konteks", False, "konteks"),
+    "kmpr": _e("Perencanaan reflektif", "Kemampuan siswa menyusun strategi belajar berdasarkan penilaian atas kemampuan dirinya.", "konteks", False, "konteks"),
+    "krbb": _e("Senang berpikir berbeda", "Kebiasaan siswa memikirkan cara-cara baru dan kreatif untuk melakukan sesuatu.", "konteks", False, "konteks"),
+    "krmi": _e("Menerapkan ide baru", "Kemampuan siswa memakai cara baru untuk memecahkan masalah sehari-hari.", "konteks", False, "konteks"),
+    "krmk": _e("Membuat karya baru", "Kemampuan siswa menghasilkan karya kreatif di bidang sains, seni, teknologi, atau literatur.", "konteks", False, "konteks"),
+    "nkae": _e("Analisis & evaluasi informasi", "Kemampuan siswa membandingkan dan menilai kebenaran serta risiko informasi dari berbagai sudut pandang.", "konteks", False, "konteks"),
+    "nkpi": _e("Penelusuran informasi", "Kemampuan siswa mencari informasi dan jawaban dari berbagai sumber secara kritis.", "konteks", False, "konteks"),
     "nkre": _e("Refleksi etis dalam mengambil keputusan", "Kemampuan siswa mempertimbangkan etika saat mengambil keputusan.", "konteks", False, "konteks"),
 }
 

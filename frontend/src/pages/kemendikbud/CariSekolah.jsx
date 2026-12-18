@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/shell/AppShell.jsx';
 import Tabs from '../../components/ui/Tabs.jsx';
 import Gauge from '../../components/ui/Gauge.jsx';
@@ -21,13 +21,19 @@ function useDebounced(value, ms) {
 
 export default function CariSekolah() {
   useEffect(() => { document.title = 'Cari Sekolah · EduCast'; }, []);
+  const [searchParams] = useSearchParams();
+  const initialSchoolId = searchParams.get('school');
   const [q, setQ] = useState('');
   const qd = useDebounced(q, 300);
   const [provinceId, setProvinceId] = useState('');
   const [jenjang, setJenjang] = useState('');
   const [provinces, setProvinces] = useState([]);
   const [list, setList] = useState({ rows: [], loading: false, error: null });
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(initialSchoolId || null);
+
+  useEffect(() => {
+    if (initialSchoolId) setSelected(initialSchoolId);
+  }, [initialSchoolId]);
 
   useEffect(() => { metaApi.provinces().then(setProvinces).catch(() => {}); }, []);
   useEffect(() => {

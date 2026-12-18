@@ -30,13 +30,20 @@ export default function DataSekolah() {
   const [summary, setSummary] = useState(null);
   const [summaryErr, setSummaryErr] = useState(null);
   const [domains, setDomains] = useState(null);
+  const [colDetails, setColDetails] = useState({});
   const [showUpload, setShowUpload] = useState(false);
-  const [modal, setModal] = useState(null); // 'riwayat' | {kind:'siswa', id} | {kind:'domain', key}
+  const [modal, setModal] = useState(null); // 'riwayat' | {kind:'siswa', id} | {kind:'domain', key} | {kind:'kamus', domain, title}
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const loadSummary = () => { recordsApi.summary().then(setSummary).catch(e => setSummaryErr(e.message)); };
-  useEffect(() => { loadSummary(); metaApi.dataFormat().then(d => setDomains(d.domains)).catch(() => {}); }, []);
+  useEffect(() => {
+    loadSummary();
+    metaApi.dataFormat().then(d => {
+      setDomains(d.domains);
+      setColDetails(d.column_details || {});
+    }).catch(() => {});
+  }, []);
 
   // --- tabel siswa ---
   const [q, setQ] = useState('');
@@ -118,10 +125,10 @@ export default function DataSekolah() {
         {records.error ? <ErrorState message={records.error} onRetry={loadRecords} /> : (
           <DataTable
             columns={[
-              { key: 'kd_siswa', label: 'Kd_siswa' }, { key: 'tahun', label: 'Tahun' },
-              { key: 'jenis_sek', label: 'Jenis_sek', render: r => r.jenis_sek ?? '-' },
-              { key: 'sts_sek', label: 'Sts_sek', render: r => r.sts_sek ?? '-' },
-              { key: 'lit', label: 'Lit', render: r => fmt(r.lit) }, { key: 'num', label: 'Num', render: r => fmt(r.num) },
+              { key: 'kd_siswa', label: 'Kode siswa' }, { key: 'tahun', label: 'Tahun' },
+              { key: 'jenis_sek', label: 'Jenis sekolah', render: r => r.jenis_sek ?? '-' },
+              { key: 'sts_sek', label: 'Status sekolah', render: r => r.sts_sek ?? '-' },
+              { key: 'lit', label: 'Literasi', render: r => fmt(r.lit) }, { key: 'num', label: 'Numerasi', render: r => fmt(r.num) },
               { key: 'detail', label: '', render: r => <button type="button" className="btn sec sm" onClick={() => setModal({ kind: 'siswa', id: r.id })}>Detail</button> },
             ]}
             rows={records.rows}
@@ -147,17 +154,28 @@ export default function DataSekolah() {
               </div>
               <p className="muted" style={{ fontSize: 13 }}>{desc}</p>
               <div className="tags" style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                {d.columns.map(c => <code key={c}>{c}</code>)}
+                {d.columns.map(c => {
+                  const info = colDetails[c];
+                  return (
+                    <code key={c} title={info ? `${info.label}: ${info.meaning}` : c}>
+                      {c}
+                    </code>
+                  );
+                })}
               </div>
-              <button type="button" className="btn sec sm" style={{ marginTop: 'auto' }} onClick={() => setModal({ kind: 'domain', key: d.key, title })}>Detail</button>
+              <div className="actions" style={{ marginTop: 'auto' }}>
+                <button type="button" className="btn sec sm" onClick={() => setModal({ kind: 'kamus', domain: d, title })}>Arti kolom</button>
+                <button type="button" className="btn sec sm" onClick={() => setModal({ kind: 'domain', key: d.key, title })}>Data siswa</button>
+              </div>
             </section>
           );
         })}
       </div>
 
       {modal === 'riwayat' && <RiwayatModal onClose={() => setModal(null)} />}
-      {modal?.kind === 'siswa' && <SiswaModal id={modal.id} onClose={() => setModal(null)} />}
-      {modal?.kind === 'domain' && <DomainModal domainKey={modal.key} title={modal.title} onClose={() => setModal(null)} />}
+      {modal?.kind === 'siswa' && <SiswaModal id={modal.id} colDetails={colDetails} onClose={() => setModal(null)} />}
+      {modal?.kind === 'domain' && <DomainModal domainKey={modal.key} title={modal.title} colDetails={colDetails} onClose={() => setModal(null)} />}
+      {modal?.kind === 'kamus' && <KamusModal domain={modal.domain} title={modal.title} onClose={() => setModal(null)} />}
     </AppShell>
   );
 }
@@ -287,7 +305,7 @@ function RiwayatModal({ onClose }) {
 
 const GROUP_LABEL = { a: 'A', b: 'B', c: 'C', d: 'D', lain: 'Lain' };
 
-function SiswaModal({ id, onClose }) {
+function SiswaModal({ id, colDetails, onClose }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => { recordsApi.get(id).then(setData).catch(e => setErr(e.message)); }, [id]);
@@ -295,7 +313,7 @@ function SiswaModal({ id, onClose }) {
     <Modal title={`Detail siswa – ${data?.kd_siswa ?? ''}`} onClose={onClose}>
       {err ? <ErrorState message={err} /> : !data ? null : (
         <div className="stack">
-          <div className="callout">Tahun {data.tahun} &middot; LIT {fmt(data.lit)} &middot; NUM {fmt(data.num)}</div>
+          <div className="callout">Tahun {data.tahun} &middot; Literasi {fmt(data.lit)} &middot; Numerasi {fmt(data.num)}</div>
           {['a', 'b', 'c', 'd', 'lain'].map(g => {
             const obj = data[g === 'lain' ? 'lain' : `domain_${g}`] || {};
             const entries = Object.entries(obj).filter(([, v]) => v !== null && v !== undefined && v !== '');
@@ -304,7 +322,24 @@ function SiswaModal({ id, onClose }) {
               <div key={g}>
                 <h4>Domain {GROUP_LABEL[g]}</h4>
                 <div className="tablewrap">
-                  <table><tbody>{entries.map(([k, v]) => <tr key={k}><td style={{ fontWeight: 600 }}>{k}</td><td>{String(v)}</td></tr>)}</tbody></table>
+                  <table>
+                    <thead><tr><th>Fitur</th><th>Nilai</th></tr></thead>
+                    <tbody>
+                      {entries.map(([k, v]) => {
+                        const info = colDetails?.[k];
+                        return (
+                          <tr key={k}>
+                            <td>
+                              <b>{info?.label || k}</b>{' '}
+                              <code style={{ fontSize: 11.5 }}>{k}</code>
+                              {info?.meaning && <span className="muted" style={{ display: 'block', fontSize: 12 }}>{info.meaning}</span>}
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{String(v)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             );
@@ -315,7 +350,64 @@ function SiswaModal({ id, onClose }) {
   );
 }
 
-function DomainModal({ domainKey, title, onClose }) {
+function KamusModal({ domain, title, onClose }) {
+  const KIND_LABEL = { angka: 'Angka', kategori: 'Kategori', pengenal: 'Pengenal' };
+  const items = domain.details?.length
+    ? domain.details
+    : domain.columns.map(c => ({ column: c, label: c, meaning: '-', kind: 'kategori' }));
+  return (
+    <Modal title={`Arti kolom – ${title}`} onClose={onClose}>
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="tablewrap">
+          <table>
+            <thead>
+              <tr><th>Kode</th><th>Nama fitur</th><th>Penjelasan</th><th>Tipe</th></tr>
+            </thead>
+            <tbody>
+              {items.map(it => (
+                <tr key={it.column}>
+                  <td><code>{it.column}</code></td>
+                  <td><b>{it.label}</b></td>
+                  <td>
+                    <span>{it.meaning}</span>
+                    {it.values_hint && (
+                      <span className="muted" style={{ display: 'block', fontSize: 12 }}>
+                        Format/nilai: {it.values_hint}
+                      </span>
+                    )}
+                  </td>
+                  <td>{KIND_LABEL[it.kind] || it.kind}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {(domain.optional_groups || []).map(g => (
+          <div key={g.title} className="stack" style={{ gap: 6 }}>
+            <b>{g.title}</b>
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>Kode</th><th>Nama fitur</th><th>Penjelasan</th><th>Tipe</th></tr></thead>
+                <tbody>
+                  {(g.details || []).map(it => (
+                    <tr key={it.column}>
+                      <td><code>{it.column}</code></td>
+                      <td><b>{it.label}</b></td>
+                      <td>{it.meaning}</td>
+                      <td>{KIND_LABEL[it.kind] || it.kind}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function DomainModal({ domainKey, title, colDetails, onClose }) {
   const [page, setPage] = useState(1);
   const [state, setState] = useState({ columns: [], rows: [], meta: null, loading: true, error: null });
   useEffect(() => {
@@ -330,8 +422,19 @@ function DomainModal({ domainKey, title, onClose }) {
       {state.error ? <ErrorState message={state.error} /> : (
         <DataTable
           columns={[
-            { key: 'kd_siswa', label: 'Kd_siswa' }, { key: 'tahun', label: 'Tahun' },
-            ...state.columns.map(c => ({ key: c, label: c, render: r => r.values[c] ?? '-' })),
+            { key: 'kd_siswa', label: 'Kode siswa' }, { key: 'tahun', label: 'Tahun' },
+            ...state.columns.map(c => {
+              const info = colDetails?.[c];
+              return {
+                key: c,
+                label: info ? (
+                  <span title={`${info.label}: ${info.meaning}`}>
+                    {info.label} <code style={{ fontSize: 11, fontWeight: 400 }}>{c}</code>
+                  </span>
+                ) : c,
+                render: r => r.values[c] ?? '-',
+              };
+            }),
           ]}
           rows={state.rows}
           meta={state.meta}
